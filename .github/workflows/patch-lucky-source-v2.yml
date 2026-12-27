@@ -1,0 +1,107 @@
+name: Patch Lucky source v2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Patch source files
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          p = Path('shell/apk-custom-packages.sh')
+          s = p.read_text(encoding='utf-8')
+          nl = '\r\n' if '\r\n' in s else '\n'
+          lines = s.splitlines()
+          hit = [i for i, l in enumerate(lines) if 'Lucky大吉' in l]
+          if hit:
+              i = hit[0]
+              lines[i] = '# Lucky 大吉（已升级为 Wanji 3.8.1-r1；构建时用工作流下载的 lucky-3.8.1-r1.apk、luci-app-lucky-3.0.0-r31.apk、luci-i18n-lucky-zh-cn-0.261104.04254.apk 替换上游旧版）'
+              p.write_text(nl.join(lines) + nl, encoding='utf-8')
+              print('patched comment in shell/apk-custom-packages.sh')
+          elif any('Wanji 3.8.1-r1' in l for l in lines):
+              print('shell/apk-custom-packages.sh already patched')
+          else:
+              raise SystemExit('Lucky comment line not found: ' + repr([l for l in lines if 'lucky' in l.lower()][:10]))
+
+          p = Path('x86-64/build25.sh')
+          s = p.read_text(encoding='utf-8')
+          nl = '\r\n' if '\r\n' in s else '\n'
+          lines = s.splitlines()
+          if not any('lucky-apks' in l for l in lines):
+              idx = next((i for i, l in enumerate(lines) if l.strip() == 'sh shell/apk-prepare-packages.sh'), None)
+              if idx is None:
+                  raise SystemExit('prepare-packages line not found')
+              ins = [
+                  '# 用工作流预下载的 Lucky Wanji 3.8.1-r1 替换第三方仓库解压出的旧版 Lucky',
+                  'rm -f packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk',
+                  'cp /home/build/immortalwrt/lucky-apks/*.apk packages/',
+                  'ls -lh packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk',
+              ]
+              lines[idx+1:idx+1] = ins
+              print('inserted Lucky replacement into build25.sh')
+          if not any('conv=notrunc,sparse' in l for l in lines):
+              idx = next((i for i, l in enumerate(lines) if l.strip().startswith('make image PROFILE="generic"')), None)
+              if idx is None:
+                  raise SystemExit('make image line not found')
+              ins = [
+                  '# 大分区支持：Image/pad-to 改用 truncate 稀疏文件，输出镜像启用 sparse',
+                  r'''awk 'BEGIN{s=0} /^define Image\/pad-to$/ {print; print "\ttruncate -s $(2) $(1)"; s=1; next} s==1 && /^endef$/ {s=0; print; next} s==1 {next} {print}' /home/build/immortalwrt/include/image.mk > /tmp/image.mk.new && mv /tmp/image.mk.new /home/build/immortalwrt/include/image.mk''',
+                  r'''sed -i 's/conv=notrunc/conv=notrunc,sparse/g' /home/build/immortalwrt/scripts/gen_image_generic.sh''',
+                  r'''grep -q 'truncate -s $(2) $(1)' /home/build/immortalwrt/include/image.mk && echo "Patched Image/pad-to to use truncate"''',
+                  r'''grep -q 'conv=notrunc,sparse' /home/build/immortalwrt/scripts/gen_image_generic.sh && echo "Patched gen_image_generic.sh to use sparse output"''',
+                  '',
+              ]
+              lines[idx:idx] = ins
+              print('inserted large-rootfs patch into build25.sh')
+          p.write_text(nl.join(lines) + nl, encoding='utf-8')
+          subprocess.run(['bash', '-n', 'x86-64/build25.sh'], check=True)
+
+          p = Path('.github/workflows/build-x86-64-25.12.x.yml')
+          s = p.read_text(encoding='utf-8')
+          start = s.find("        python3 - <<'PY'\n")
+          if start != -1:
+              end = s.find('\n        PY\n', start)
+              if end == -1:
+                  raise SystemExit('PY end marker not found')
+              repl = ("        grep -q 'lucky-apks' x86-64/build25.sh || { echo \"::error::build25.sh 缺少 Lucky 替换逻辑\"; exit 1; }\n"
+                      "        grep -q 'conv=notrunc,sparse' x86-64/build25.sh || { echo \"::error::build25.sh 缺少大分区补丁\"; exit 1; }\n")
+              s = s[:start] + repl + s[end + len('\n        PY\n'):]
+              p.write_text(s, encoding='utf-8')
+              print('replaced workflow python patch block with checks')
+          else:
+              print('workflow python patch block already removed')
+
+          try:
+              import yaml
+              yaml.safe_load(Path('.github/workflows/build-x86-64-25.12.x.yml').read_text(encoding='utf-8'))
+              print('workflow yaml valid')
+          except ModuleNotFoundError:
+              print('pyyaml not installed, skip yaml validation')
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "289694285"
+          git config user.email "144720676+289694285@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+          else
+            git commit -m "chore: 显式替换 Lucky Wanji 3.8.1-r1 并内联大分区补丁"
+            git push origin HEAD:main
+          fi
