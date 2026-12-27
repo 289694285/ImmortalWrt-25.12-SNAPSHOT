@@ -17,7 +17,7 @@
 
 本仓库相对原流程的定制内容：
 
-- 只保留 x86-64 的两条工作流（`build-x86-64-25.12.x.yml`、`build-x86-64-24.10.x.yml`），其余设备目录、工作流与旧文档全部删除；
+- 只保留 x86-64 的 25.12 工作流（`build-x86-64-25.12.x.yml`），其余设备目录、工作流与旧文档全部删除；
 - 集成 **Lucky Wanji 3.8.1-r1**：构建前下载 `lucky-3.8.1-r1.apk`、`luci-app-lucky-3.0.0-r31.apk`、`luci-i18n-lucky-zh-cn-0.261104.04254.apk` 并校验 SHA256；`x86-64/build25.sh` 中删除旧版 Lucky 并替换为上述新包；构建后用 manifest 断言 `lucky - 3.8.1-r1`；
 - 支持 `1G / 2G / 3G / 4G / 10G / 20G / 30G` 根分区：`Image/pad-to` 改用 `truncate` 生成稀疏文件，`gen_image_generic.sh` 启用 `conv=notrunc,sparse`；
 - 可选集成 store 商店（`enable_store`）；
@@ -28,10 +28,8 @@
 ```
 .github/workflows/
   build-x86-64-25.12.x.yml   # 25.12 系列构建（1G~30G，支持 store / Docker / PPPoE）
-  build-x86-64-24.10.x.yml   # 24.10 系列构建（1G~4G）
 x86-64/
   build25.sh                 # 25.12 构建脚本（含 Lucky Wanji 替换与大分区补丁）
-  build24.sh                 # 24.10 构建脚本
   imm25.config / imm.config  # ImageBuilder 配置
 shell/                       # 软件包列表与第三方仓库准备脚本
 files/etc/uci-defaults/      # 首次启动初始化脚本（99-custom.sh）
@@ -47,7 +45,7 @@ PACKAGES.md                  # 软件包说明
 ### 2. 手动触发工作流
 
 1. 进入自己仓库的 **Actions** 页面；
-2. 左侧选择 **Build 25.12.x x86-64**（24.10 用户选 **Build 24.10.x x86-64**）；
+2. 左侧选择 **Build 25.12.x x86-64**；
 3. 点击右侧 **Run workflow** 下拉按钮，填写参数后点击绿色的 **Run workflow** 开始构建。
 
 ### 3. 参数说明
@@ -65,17 +63,6 @@ PACKAGES.md                  # 软件包说明
 | `pppoe_account` | 宽带账号（启用 PPPoE 时必填） | — |
 | `pppoe_password` | 宽带密码（启用 PPPoE 时必填） | — |
 
-**Build 24.10.x x86-64**
-
-| 参数 | 说明 | 可选值 / 默认 |
-| --- | --- | --- |
-| `luci_version` | LuCI 版本 | `24.10.0` ~ `24.10.6`（默认 `24.10.6`） |
-| `custom_router_ip` | 路由器管理地址 | 默认 `192.168.100.1` |
-| `profile` | 软件包空间大小 | `1G`、`2G`、`3G`、`4G` |
-| `enable_store` | 是否集成 store 商店 | `true`（默认）/ `false` |
-| `include_docker` | 是否编译 Docker 插件 | `yes`（默认）/ `no` |
-| `enable_pppoe` / `pppoe_account` / `pppoe_password` | PPPoE 拨号信息 | `no`（默认） |
-
 ### 4. 等待构建完成
 
 - 25.12 全流程约 10~30 分钟（取决于分区大小与是否含 Docker/store）；
@@ -86,7 +73,7 @@ PACKAGES.md                  # 软件包说明
 构建成功后，产物会自动发布到 **Release → `Autobuild-x86-64`** 标签下：
 
 - 文件：`immortalwrt-25.12-snapshot-x86-64-generic-squashfs-combined-efi.img.gz`
-- Release 说明中会列出后台地址、用户名（`root`）、密码（无）以及 Lucky Wanji 版本。
+- Release 说明中会列出后台地址、用户名（`root`）、密码（无）。
 
 ### 6. 刷写与首次使用
 
