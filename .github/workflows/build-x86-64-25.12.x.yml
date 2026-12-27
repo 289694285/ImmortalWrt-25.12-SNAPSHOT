@@ -180,13 +180,26 @@ jobs:
         else
           echo -e "\n#### 不带docker" >> ${{ github.workspace }}/router-info.md
         fi
+    - name: Rename firmware for release history
+      run: |
+        mkdir -p release-assets
+        RUN_NUMBER="${{ github.run_number }}"
+        PROFILE="${{ github.event.inputs.profile }}"
+        for f in bin/targets/x86/64/*squashfs-combined-efi.img.gz; do
+          base="$(basename "$f" .img.gz)"
+          out="release-assets/${base}-run${RUN_NUMBER}-${PROFILE}.img.gz"
+          cp -v "$f" "$out"
+        done
+        (cd release-assets && sha256sum *.img.gz > "sha256sum-run${RUN_NUMBER}.txt")
+        ls -lh release-assets
     - name: Upload ImmortWrt as release assets
       uses: softprops/action-gh-release@v3
       with:
         tag_name: Autobuild-x86-64
         body_path: ${{ github.workspace }}/router-info.md
         files: |
-          ${{ github.workspace }}/bin/targets/x86/64/*squashfs-combined-efi.img.gz
+          ${{ github.workspace }}/release-assets/*.img.gz
+          ${{ github.workspace }}/release-assets/sha256sum-*.txt
         token: ${{ secrets.GITHUB_TOKEN }}
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
