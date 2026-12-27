@@ -128,30 +128,8 @@ jobs:
           30G) ROOTFS_SIZE=30720 ;;
         esac
         echo "ROOTFS_SIZE=$ROOTFS_SIZE" >> $GITHUB_ENV
-        python3 - <<'PY'
-        from pathlib import Path
-        p = Path('x86-64/build25.sh')
-        s = p.read_text()
-        marker = 'sh shell/apk-prepare-packages.sh\n'
-        pad_patch = r'''
-        awk 'BEGIN{s=0} /^define Image\/pad-to$/ {print; print "\ttruncate -s $(2) $(1)"; s=1; next} s==1 && /^endef$/ {s=0; print; next} s==1 {next} {print}' /home/build/immortalwrt/include/image.mk > /tmp/image.mk.new && mv /tmp/image.mk.new /home/build/immortalwrt/include/image.mk
-        sed -i 's/conv=notrunc/conv=notrunc,sparse/g' /home/build/immortalwrt/scripts/gen_image_generic.sh
-        grep -q 'truncate -s $(2) $(1)' /home/build/immortalwrt/include/image.mk && echo "Patched Image/pad-to to use truncate"
-        grep -q 'conv=notrunc,sparse' /home/build/immortalwrt/scripts/gen_image_generic.sh && echo "Patched gen_image_generic.sh to use sparse output"
-        grep -n 'truncate\|sparse' /home/build/immortalwrt/include/image.mk /home/build/immortalwrt/scripts/gen_image_generic.sh | head -5
-        '''
-        inject = (
-            marker
-            + 'rm -f packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk\n'
-            + 'cp /home/build/immortalwrt/lucky-apks/*.apk packages/\n'
-            + 'ls -lh packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk\n'
-            + pad_patch.strip() + '\n'
-        )
-        assert marker in s, 'marker not found in build25.sh'
-        if 'lucky-apks' not in s:
-            p.write_text(s.replace(marker, inject, 1))
-        print('Patched build25.sh with Lucky Wanji packages and large rootfs support')
-        PY
+        grep -q 'lucky-apks' x86-64/build25.sh || { echo "::error::build25.sh 缺少 Lucky Wanji 替换逻辑"; exit 1; }
+        grep -q 'conv=notrunc,sparse' x86-64/build25.sh || { echo "::error::build25.sh 缺少大分区补丁"; exit 1; }
         include_docker="${{ github.event.inputs.include_docker }}"
         luci_version="${{ github.event.inputs.luci_version }}"
         if [ "$luci_version" = "25.12-SNAPSHOT" ]; then
@@ -195,7 +173,7 @@ jobs:
         - 🏠 **后台地址**: ${{ github.event.inputs.custom_router_ip }}
         - 👤 **用户名**: root
         - 🔑 **密码**: 无
-        - 🍀 **Lucky**: Wanji 3.8.1-r1
+        - 🍀 **Lucky Wanji**: 3.8.1-r1
         EOF
         if [ "${{ github.event.inputs.include_docker }}" == "yes" ]; then
           extra_content="#### 默认带docker"
