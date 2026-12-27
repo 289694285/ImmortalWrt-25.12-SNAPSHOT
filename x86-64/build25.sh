@@ -36,6 +36,10 @@ else
   echo "✅ Run files copied to extra-packages:"
   # 解压并拷贝apk到packages目录
   sh shell/apk-prepare-packages.sh
+# 用工作流预下载的 Lucky Wanji 3.8.1-r1 替换第三方仓库解压出的旧版 Lucky
+rm -f packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk
+cp /home/build/immortalwrt/lucky-apks/*.apk packages/
+ls -lh packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk
   ls -lah /home/build/immortalwrt/packages/
 fi
 
@@ -109,6 +113,12 @@ fi
 # 构建镜像
 echo "$(date '+%Y-%m-%d %H:%M:%S') - Building image with the following packages:"
 echo "$PACKAGES"
+
+# 大分区支持：Image/pad-to 改用 truncate 稀疏文件，输出镜像启用 sparse
+awk 'BEGIN{s=0} /^define Image\/pad-to$/ {print; print "\ttruncate -s $(2) $(1)"; s=1; next} s==1 && /^endef$/ {s=0; print; next} s==1 {next} {print}' /home/build/immortalwrt/include/image.mk > /tmp/image.mk.new && mv /tmp/image.mk.new /home/build/immortalwrt/include/image.mk
+sed -i 's/conv=notrunc/conv=notrunc,sparse/g' /home/build/immortalwrt/scripts/gen_image_generic.sh
+grep -q 'truncate -s $(2) $(1)' /home/build/immortalwrt/include/image.mk && echo "Patched Image/pad-to to use truncate"
+grep -q 'conv=notrunc,sparse' /home/build/immortalwrt/scripts/gen_image_generic.sh && echo "Patched gen_image_generic.sh to use sparse output"
 
 make image PROFILE="generic" PACKAGES="$PACKAGES" FILES="/home/build/immortalwrt/files" ROOTFS_PARTSIZE=$PROFILE
 
