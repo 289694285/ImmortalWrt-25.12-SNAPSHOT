@@ -4,6 +4,18 @@
 # ============= 但此文件也可以处理仓库内的软件去留 本质上是做了一个PACKAGES字符串的拼接 ================
 
 # 各位注意 如果你构建的固件是硬路由 此文件的注释要酌情考虑是否打开 因为硬路由的闪存空间有限 若构建出来过大或者构建失败 记得调整本文件的注释
+# 新增 HomeLab OS 家庭实验室控制台（1.0-r7，含 agent + Web UI + LuCI 入口，首次安装设置管理密码）
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-homelab"
+# 新增必应每日壁纸（2.0-r5，主题独立、不依赖第三方插件、DNS 兜底、后台自愈静默应用）
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES busybox luci-base luci-app-bing-wallpaper"
+# 新增 OBR 一键备份与还原（1.0-r12，真实阶段备份进度）
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-obr"
+# 新增高级卸载（1.2.6-r1）by YT Vedio Talk
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-uninstall"
+# 新增看门狗 watchdog（1.0.6）by sirpdboy
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-watchdog luci-i18n-watchdog-zh-cn"
+# 新增 Open-Box 透明代理（0.1.526，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP 数据，面板端口 3036）
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES open-box"
 # 首页和网络向导(注意此插件依赖于istore商店 若集成它 则连同集成了istore商店)
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-quickstart-zh-cn"
 # 新增Run安装器 用于快速安装makeself打包的run文件 目前和quickfile的nginx配置冲突 请勿同时集成quickfile
@@ -26,19 +38,6 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES curl luci-lib-jsonc jsonfilter bandix luci-app
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES clashoo luci-app-clashoo luci-i18n-clashoo-zh-cn"
 # Lucky Wanji（3.8.1-r1；构建时用工作流下载的 lucky-3.8.1-r1.apk、luci-app-lucky-3.0.0-r31.apk、luci-i18n-lucky-zh-cn-0.261104.04254.apk 替换上游旧版）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-lucky lucky luci-i18n-lucky-zh-cn"
-
-# 新增 HomeLab OS 家庭实验室控制台（1.0-r7，含 agent + Web UI + LuCI 入口，首次安装设置管理密码）
-CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-homelab"
-# 新增必应每日壁纸（2.0-r5，主题独立、不依赖第三方插件、DNS 兜底、后台自愈静默应用）
-CUSTOM_PACKAGES="$CUSTOM_PACKAGES busybox luci-base luci-app-bing-wallpaper"
-# 新增 OBR 一键备份与还原（1.0-r12，真实阶段备份进度）
-CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-obr"
-# 新增高级卸载（1.2.6-r1）by YT Vedio Talk
-CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-uninstall"
-# 新增看门狗 watchdog（1.0.6）by sirpdboy
-CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-watchdog luci-i18n-watchdog-zh-cn"
-# 新增 Open-Box 透明代理（0.1.526，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP 数据，面板端口 3036）
-CUSTOM_PACKAGES="$CUSTOM_PACKAGES open-box"
 # daed 升级到 1.28.0
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-daed-zh-cn"
 # 任务设置 by sirpdboy
