@@ -46,6 +46,8 @@ PACKAGES.md                  # 软件包说明
 | 必应壁纸 | — | **2.0-r5** | `luci-app-bing-wallpaper 2.0-r5` |
 | OBR 一键备份还原 | — | **1.0-r12** | `luci-app-obr 1.0-r12` |
 | Lucky Wanji | — | **3.8.1-r1** | `lucky 3.8.1-r1`、`luci-app-lucky 3.0.0-r31`、`luci-i18n-lucky-zh-cn 0.261104.04254` |
+| MosDNS | v5.3.4-r5 | **v5.3.4-r15** | `mosdns 5.3.4-r15`、`luci-app-mosdns 1.7.15-r1`、`luci-i18n-mosdns-zh-cn 26.255.53985~73981c0` 等 |
+| mihomo 内核（仅 ssr-plus 启用时） | v1.19.24 | **v1.19.36** | `mihomo-linux-amd64-compatible-v1.19.36.gz` |
 
 - **流量监控升级到 0.12.12 版本**（原 0.11）：前后端必须同版本，构建脚本会自动下载校验并清理 `extra-packages` 中的旧版 0.11；使用前请在网络设置中关闭**硬件流量卸载**与 **Turbo ACC**，升级后在 LuCI「网络 → Bandix → 设置」确认已勾选启用并选对 LAN 接口；
 - **内置自建应用**：`luci-app-homelab 1.0-r7`、`luci-app-bing-wallpaper 2.0-r5`、`luci-app-obr 1.0-r12` 已随固件集成，均由 `shell/apk-prepare-packages.sh` 下载并校验 SHA256，升级固件时会自动替换旧版 APK；HomeLab 的管理密码与站点配置保存在 `/overlay/apps/hl-home/`，升级保留配置时不会丢失；
