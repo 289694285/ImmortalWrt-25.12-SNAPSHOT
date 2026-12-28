@@ -216,4 +216,18 @@ else
     echo "未检测到 Docker，跳过防火墙配置。"
 fi
 
+# 本固件 Web 服务由 nginx + uwsgi + quickstart 提供；uhttpd 无监听 socket 会崩溃重启，明确停用
+if [ -x /etc/init.d/uhttpd ]; then
+    /etc/init.d/uhttpd stop 2>/dev/null
+    /etc/init.d/uhttpd disable 2>/dev/null
+    rm -f /etc/rc.d/S*uhttpd /etc/rc.d/K*uhttpd
+    echo "uhttpd disabled (web served by nginx+uwsgi+quickstart)" >> "$LOGFILE"
+fi
+
+# 为 Docker 数据目录 /opt/docker 准备独立 ext4 文件系统（overlay 根文件系统上不能再叠 overlay）
+if command -v dockerd >/dev/null 2>&1 && [ -x /etc/init.d/docker-data ]; then
+    /etc/init.d/docker-data enable
+    /etc/init.d/docker-data start >> "$LOGFILE" 2>&1
+fi
+
 exit 0

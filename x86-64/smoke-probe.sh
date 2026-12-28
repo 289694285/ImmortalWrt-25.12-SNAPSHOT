@@ -9,7 +9,7 @@ sec wait
 i=0
 while [ $i -lt 60 ]; do
   ok=1
-  for svc in uhttpd dropbear bandix lucky mosdns openbox; do
+  for svc in nginx uwsgi quickstart dropbear homelab-agent homelab-guardian; do
     ubus call service list "{\"name\":\"$svc\"}" 2>/dev/null | grep -qE '"running"[[:space:]]*:[[:space:]]*true' || ok=0
   done
   [ "$ok" = "1" ] && break
@@ -27,7 +27,7 @@ sec mem
 free -m 2>&1 | head -6
 
 sec disk
-df -h / /overlay /tmp 2>&1
+df -h / /overlay /tmp /opt/docker 2>&1
 
 sec uci_net
 uci get network.lan.ipaddr 2>&1
@@ -52,7 +52,7 @@ sec rc
 ls /etc/rc.d/ 2>&1
 
 sec initd
-for s in dockerd bandix lucky mosdns openbox openbox-panel homelab-agent homelab-guardian homelab-cgroup tasks watchdog istore uhttpd dropbear dnsmasq filebrowser ttyd; do
+for s in dockerd docker-data bandix lucky mosdns openbox openbox-panel homelab-agent homelab-guardian homelab-cgroup tasks watchdog istore uhttpd nginx uwsgi quickstart dropbear dnsmasq filebrowser ttyd; do
   if [ -x "/etc/init.d/$s" ]; then
     if /etc/init.d/$s enabled 2>/dev/null; then echo "$s ENABLED"; else echo "$s DISABLED"; fi
   else
@@ -60,20 +60,55 @@ for s in dockerd bandix lucky mosdns openbox openbox-panel homelab-agent homelab
   fi
 done
 
+# cgroup v2 状态（homelab-agent / homelab-guardian 依赖）
+sec cgroup
+mount 2>&1 | grep -i cgroup | head -5
+echo "CONTROLLERS: $(cat /sys/fs/cgroup/cgroup.controllers 2>&1)"
+echo "SUBTREE: $(cat /sys/fs/cgroup/cgroup.subtree_control 2>&1)"
+echo "CGROUP_ROOT: $(ls /sys/fs/cgroup 2>&1 | tr '\n' ' ')"
+echo "AGENT_DIR: $(ls /sys/fs/cgroup/homelab-agent 2>&1 | tr '\n' ' ')"
+echo "GUARDIAN_DIR: $(ls /sys/fs/cgroup/homelab-guardian 2>&1 | tr '\n' ' ')"
+
+# 第三方服务的配置文件/目录是否存在（判断是否属于"默认未启用/未初始化"）
+sec svc_info
+for f in /etc/config/mosdns /etc/config/filebrowser /etc/config/tasks /etc/config/homelab-agent /etc/config/homelab-guardian /etc/config/homelab-cgroup /etc/config/watchdog /etc/config/bandix /etc/config/dockerd /opt/open-box/etc/config.json /etc/config/openbox; do
+  if [ -f "$f" ]; then echo "###CFG:$f"; head -30 "$f" 2>&1; else echo "NOFILE:$f"; fi
+done
+echo "--- /overlay/apps/hl-home"
+ls -la /overlay/apps/hl-home 2>&1 | head -15
+echo "--- docker-data / init scripts in rc.d"
+ls -l /etc/rc.d 2>/dev/null | grep -iE 'uhttpd|docker-data|nginx|uwsgi|quickstart|homelab' | sed 's/.* \//\//'
+echo "--- uhttpd references"
+echo "UHTTPD_LOG: $(logread 2>/dev/null | grep -i uhttpd | head -6 | tr '\n' '|')"
+grep -n -iE 'uhttpd' /etc/init.d/* /etc/uci-defaults/* /etc/rc.local 2>/dev/null | head -12
+echo "--- /etc/config/uhttpd"
+cat /etc/config/uhttpd 2>/dev/null | head -25
+
 sec luci_http
+curl -s -m 8 -o /tmp/smoke_root.html -w 'ROOT_HTTP:%{http_code} SIZE:%{size_download}\n' http://127.0.0.1/ 2>&1
+head -c 200 /tmp/smoke_root.html 2>&1
+echo
 curl -s -m 8 -o /tmp/smoke_login.html -w 'HTTP:%{http_code} SIZE:%{size_download}\n' http://127.0.0.1/cgi-bin/luci/ 2>&1
-head -c 300 /tmp/smoke_login.html 2>&1
+head -c 200 /tmp/smoke_login.html 2>&1
 echo
 
 sec luci_http_ip
-curl -s -m 8 -o /dev/null -w 'HTTP:%{http_code}\n' http://192.168.100.1/cgi-bin/luci/ 2>&1
+LANIP=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{sub(/\/.*/,"",$2); print $2; exit}')
+echo "LANIP=$LANIP"
+if [ -n "$LANIP" ]; then
+  curl -s -m 8 -o /dev/null -w 'HTTP:%{http_code}\n' "http://$LANIP/cgi-bin/luci/" 2>&1
+fi
 
 sec luci_https
-curl -sk -m 8 -o /dev/null -w 'HTTPS:%{http_code}\n' https://192.168.100.1/cgi-bin/luci/ 2>&1
+if [ -n "$LANIP" ]; then
+  curl -sk -m 8 -o /dev/null -w 'HTTPS:%{http_code}\n' "https://$LANIP/cgi-bin/luci/" 2>&1
+else
+  echo "HTTPS:000"
+fi
 
 sec luci_ubus_login
-curl -s -m 8 -H 'Content-Type: application/json' \
-  -d '{"id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":""}]}' \
+curl -s -m 10 -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":""}]}' \
   http://127.0.0.1/ubus 2>&1
 echo
 
@@ -88,7 +123,7 @@ for f in /usr/share/luci/menu.d/*.json; do
 done
 
 sec binaries
-for b in /usr/bin/dockerd /usr/bin/containerd /usr/bin/runc /usr/sbin/mosdns /usr/bin/mosdns /usr/bin/bandix /usr/local/bin/homelab-agent /usr/bin/open-box /opt/open-box/bin/openbox-panel /opt/open-box/bin/sing-box /opt/open-box/bin/mihomo /usr/libexec/taskd /usr/share/watchdog/watchdog /usr/libexec/istore /usr/lib/lua/luci/controller/store.lua; do
+for b in /usr/bin/dockerd /usr/bin/containerd /usr/bin/runc /usr/sbin/mosdns /usr/bin/mosdns /usr/bin/bandix /usr/local/bin/homelab-agent /usr/bin/open-box /opt/open-box/bin/openbox-panel /opt/open-box/bin/sing-box /opt/open-box/bin/mihomo /usr/libexec/taskd /usr/share/watchdog/watchdog /usr/libexec/istore /usr/lib/lua/luci/controller/store.lua /sbin/mkfs.ext4 /usr/sbin/mkfs.ext4; do
   if [ -e "$b" ]; then ls -l "$b" 2>&1 | awk '{print $1, $5, $NF}'; else echo "MISSING:$b"; fi
 done
 
@@ -122,6 +157,12 @@ echo "DOCKER_WAIT_SECONDS=$((i*2))"
 sec docker_ver
 docker --version 2>&1
 dockerd --version 2>&1
+
+sec docker_storage
+mount 2>&1 | grep -E ' /opt/docker | /overlay | / ' | head -10
+df -h /opt/docker /overlay / 2>&1
+ls -la /opt/docker 2>&1 | head -12
+for c in mkfs.ext4 mke2fs losetup mount; do echo "CMD:$c=$(command -v $c 2>/dev/null)"; done
 
 sec docker_info
 docker info 2>&1 | head -70

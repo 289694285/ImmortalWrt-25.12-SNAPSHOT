@@ -1,0 +1,81 @@
+#!/bin/sh /etc/rc.common
+# 为 Docker 数据目录 /opt/docker 准备一个独立的 ext4 loop 文件系统。
+# 背景：squashfs 镜像的根文件系统是 overlayfs（/overlay 为 F2FS loop），
+# Docker 的 overlayfs 存储驱动不能在 overlayfs 之上再挂载 overlay（会报 invalid argument），
+# 所以把 /opt/docker 挂到 /overlay/docker.img（稀疏 ext4 文件）上，容器才能正常运行。
+START=98
+STOP=10
+
+IMG=/overlay/docker.img
+MNT=/opt/docker
+
+is_ready() {
+	grep -q " $MNT ext4 " /proc/mounts 2>/dev/null
+}
+
+log() {
+	logger -t docker-data "$*" 2>/dev/null
+	echo "docker-data: $*"
+}
+
+start() {
+	is_ready && return 0
+	command -v mount >/dev/null 2>&1 || return 0
+
+	if [ ! -f "$IMG" ]; then
+		total_kb=$(df -k /overlay 2>/dev/null | awk 'NR==2{print $2}')
+		[ -z "$total_kb" ] && total_kb=1048576
+		size_mb=$((total_kb / 1024 * 40 / 100))
+		[ "$size_mb" -lt 512 ] && size_mb=512
+		[ "$size_mb" -gt 8192 ] && size_mb=8192
+		if command -v truncate >/dev/null 2>&1; then
+			truncate -s "${size_mb}M" "$IMG" 2>/dev/null || return 0
+		else
+			dd if=/dev/zero of="$IMG" bs=1024 seek=$((size_mb * 1024)) count=0 2>/dev/null || return 0
+		fi
+		if command -v mkfs.ext4 >/dev/null 2>&1; then
+			mkfs.ext4 -F -q -L docker-data "$IMG" >/dev/null 2>&1
+		elif command -v mke2fs >/dev/null 2>&1; then
+			mke2fs -t ext4 -F -q -L docker-data "$IMG" >/dev/null 2>&1
+		else
+			log "mkfs.ext4/mke2fs not found, keep /opt/docker on overlay"
+			rm -f "$IMG"
+			return 0
+		fi
+		if [ $? -ne 0 ]; then
+			log "mkfs.ext4 failed, keep /opt/docker on overlay"
+			rm -f "$IMG"
+			return 0
+		fi
+		log "created ${size_mb}M ext4 image $IMG"
+	fi
+
+	mkdir -p "$MNT"
+	loopdev=""
+	if command -v losetup >/dev/null 2>&1; then
+		loopdev=$(losetup -f 2>/dev/null)
+		[ -n "$loopdev" ] && losetup "$loopdev" "$IMG" 2>/dev/null || loopdev=""
+	fi
+	if [ -z "$loopdev" ]; then
+		for d in /dev/loop1 /dev/loop2 /dev/loop3 /dev/loop4 /dev/loop5 /dev/loop6 /dev/loop7; do
+			[ -b "$d" ] || continue
+			if command -v losetup >/dev/null 2>&1; then
+				losetup "$d" "$IMG" 2>/dev/null && { loopdev="$d"; break; }
+			else
+				mount -t ext4 -o loop,noatime "$IMG" "$MNT" 2>/dev/null && { log "mounted $IMG on $MNT (mount -o loop)"; return 0; }
+			fi
+		done
+	fi
+	if [ -n "$loopdev" ]; then
+		mount -t ext4 -o noatime "$loopdev" "$MNT" 2>/dev/null \
+			&& log "mounted $loopdev ($IMG) on $MNT" \
+			|| log "mount $loopdev on $MNT failed"
+	fi
+	return 0
+}
+
+stop() {
+	is_ready || return 0
+	umount "$MNT" 2>/dev/null
+	return 0
+}

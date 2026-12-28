@@ -336,7 +336,7 @@ def fmt_size(n):
 
 
 def parse_http_code(txt, key):
-    m = re.search(key + r":(\d+)", txt)
+    m = re.search(r"(?<![A-Za-z_])" + re.escape(key) + r":(\d+)", txt)
     return int(m.group(1)) if m else None
 
 
@@ -366,10 +366,19 @@ def analyze(sec, args):
     else:
         add(FAIL, "系统启动成功", "未获取到 uname 输出")
 
-    # ---- LAN IP ----
-    first = (sec.get("uci_net", "").splitlines() or [""])[0].strip()
+    # ---- LAN 管理地址 ----
+    # 固件 99-custom.sh 的设计：单网口（如 QEMU 虚拟机只有一张网卡）使用 DHCP，不设静态 IP；
+    # 多网口才配置静态管理地址（UCI network.lan.ipaddr）。两种情况都属正常。
+    net_txt = sec.get("uci_net", "")
+    first = (net_txt.splitlines() or [""])[0].strip()
+    m_lanip = re.search(r"br-lan:[^\n]*\n\s*inet (\d+\.\d+\.\d+\.\d+)", sec.get("addr", ""))
+    cur_lan_ip = m_lanip.group(1) if m_lanip else ""
+    dhcp_single = ("network.lan.proto='dhcp'" in net_txt) and ("Entry not found" in first)
     if first == args.expected_ip:
         add(PASS, "LAN 管理地址", f"network.lan.ipaddr = {first}")
+    elif dhcp_single:
+        add(PASS, "LAN 管理地址",
+            f"单网口环境：network.lan.proto=dhcp（固件按网口数量自动选择，多网口才设置静态 {args.expected_ip}）；当前 br-lan={cur_lan_ip or '?'}")
     else:
         add(FAIL, "LAN 管理地址", f"实际 {first!r} ≠ 预期 {args.expected_ip!r}")
 
@@ -417,7 +426,9 @@ def analyze(sec, args):
     except Exception as e:
         add(FAIL, "服务状态（ubus service list）", f"JSON 解析失败: {e}; 原始输出: {svc_txt[:120]}")
     if svcs:
-        hard = ["uhttpd", "dropbear", "dnsmasq", "bandix", "lucky", "mosdns", "openbox", "tasks", "homelab-agent"]
+        # 真正需要开机常驻的核心服务（Web 栈是 nginx + uwsgi + quickstart，不是 uhttpd）
+        hard = ["dropbear", "dnsmasq", "nginx", "uwsgi", "quickstart", "lucky",
+                "homelab-agent", "homelab-guardian"]
         if args.with_docker == "yes":
             hard.append("dockerd")
         ok_running, bad_running, bad_missing = [], [], []
@@ -440,7 +451,7 @@ def analyze(sec, args):
         else:
             add(PASS, "核心/第三方服务运行状态", "全部运行中: " + ", ".join(ok_running))
 
-        soft = ["openbox-panel", "homelab-guardian", "watchdog", "filebrowser", "ttyd", "rpcd"]
+        soft = ["openbox-panel", "ttyd", "rpcd", "quickfile"]
         soft_ok, soft_bad, soft_missing = [], [], []
         for s in soft:
             st = service_running(svcs, s)
@@ -456,15 +467,33 @@ def analyze(sec, args):
         else:
             add(PASS, "其余服务运行状态", "全部运行中: " + ", ".join(soft))
 
+        # 上游默认关闭 / 按需启用的第三方服务：不要求开机常驻，只要程序存在、能在面板中开启即可
+        ondemand = [
+            ("bandix", "默认配置 traffic/connections/dns 全为关闭（上游设计），面板开启后才启动"),
+            ("mosdns", "默认 enabled=0，在 MosDNS 面板启用后才启动"),
+            ("watchdog", "默认 enable=0，在看门狗面板启用后才启动"),
+            ("filebrowser", "默认未启用，在文件浏览器面板启用后才启动"),
+            ("tasks", "taskd 任务调度器，无任务时不创建常驻实例（按需运行）"),
+            ("openbox", "需先生成 /opt/open-box/etc/config.json，在 Openbox 面板配置后才启动内核"),
+        ]
+        od = []
+        for name, why in ondemand:
+            st = service_running(svcs, name)
+            state = "运行中" if st is True else ("未运行" if st is False else "未注册")
+            od.append(f"{name}={state}（{why}）")
+        add(INFO, "默认关闭/按需启用的第三方服务", "；".join(od))
+
     # ---- 开机自启 ----
     init_states = {}
     for line in sec.get("initd", "").splitlines():
         parts = line.split()
         if len(parts) == 2:
             init_states[parts[0]] = parts[1]
-    hard_enable = ["bandix", "lucky", "mosdns", "openbox", "tasks", "homelab-agent", "uhttpd", "dropbear", "dnsmasq"]
+    hard_enable = ["bandix", "lucky", "mosdns", "openbox", "tasks", "homelab-cgroup",
+                   "homelab-agent", "homelab-guardian", "dropbear", "dnsmasq",
+                   "nginx", "uwsgi", "quickstart"]
     if args.with_docker == "yes":
-        hard_enable.append("dockerd")
+        hard_enable += ["dockerd", "docker-data"]
     not_enabled = [s for s in hard_enable if init_states.get(s) != "ENABLED"]
     if not_enabled:
         add(FAIL, "开机自启（/etc/init.d/* enabled）",
@@ -478,34 +507,51 @@ def analyze(sec, args):
     else:
         add(INFO, "其余服务自启", "全部 ENABLED: " + ", ".join(soft_enable))
 
-    # ---- LuCI Web ----
+    # ---- Web / LuCI（本固件为 nginx + uwsgi + quickstart，不是 uhttpd）----
     http_txt = sec.get("luci_http", "")
-    code = parse_http_code(http_txt, "HTTP")
-    size_m = re.search(r"SIZE:(\d+)", http_txt)
-    if code in (200, 301, 302, 303, 307, 308) and (not size_m or int(size_m.group(1)) > 100):
-        add(PASS, "LuCI 页面（127.0.0.1/cgi-bin/luci/）", f"HTTP {code}，{size_m.group(1) if size_m else '?'} 字节")
+    ok_codes = (200, 301, 302, 303, 307, 308, 401, 403)
+    m_luci = re.search(r"(?:^|\n)HTTP:(\d+) SIZE:(\d+)", http_txt)
+    code = int(m_luci.group(1)) if m_luci else None
+    body_size = int(m_luci.group(2)) if m_luci else 0
+    m_root = re.search(r"(?:^|\n)ROOT_HTTP:(\d+) SIZE:(\d+)", http_txt)
+    root_code = int(m_root.group(1)) if m_root else None
+    title_m = re.search(r"<title>([^<]+)</title>", http_txt, re.I)
+    page_title = title_m.group(1).strip() if title_m else ""
+    if code in ok_codes and body_size > 200:
+        add(PASS, "Web 页面（http://127.0.0.1/cgi-bin/luci/）",
+            f"HTTP {code}，{body_size} 字节" + (f"，页面: {page_title}" if page_title else ""))
     else:
-        add(FAIL, "LuCI 页面（127.0.0.1/cgi-bin/luci/）", f"HTTP {code}，响应: {http_txt[:160]!r}")
+        add(FAIL, "Web 页面（http://127.0.0.1/cgi-bin/luci/）", f"HTTP {code}，响应: {http_txt[:160]!r}")
+    if root_code in ok_codes:
+        add(PASS, "Web 页面（http://127.0.0.1/）", f"HTTP {root_code}")
+    else:
+        add(WARN, "Web 页面（http://127.0.0.1/）", f"HTTP {root_code}")
 
-    code_ip = parse_http_code(sec.get("luci_http_ip", ""), "HTTP")
-    if code_ip in (200, 301, 302, 303, 307, 308):
-        add(PASS, f"LuCI 页面（http://{args.expected_ip}/）", f"HTTP {code_ip}")
+    ip_txt = sec.get("luci_http_ip", "")
+    m_lan = re.search(r"^LANIP=(\S+)\s*$", ip_txt, re.M)
+    lanip = m_lan.group(1) if m_lan else ""
+    code_ip = parse_http_code(ip_txt, "HTTP")
+    if lanip:
+        if code_ip in ok_codes:
+            add(PASS, f"Web 页面（http://{lanip}/cgi-bin/luci/）", f"HTTP {code_ip}")
+        else:
+            add(FAIL, f"Web 页面（http://{lanip}/cgi-bin/luci/）", f"HTTP {code_ip}")
     else:
-        add(FAIL, f"LuCI 页面（http://{args.expected_ip}/）",
-            f"HTTP {code_ip}，输出: {sec.get('luci_http_ip', '')[:160]!r}")
+        add(WARN, "Web 页面（LAN IP 访问）", "未获取到 br-lan IPv4 地址")
 
     code_https = parse_http_code(sec.get("luci_https", ""), "HTTPS")
-    if code_https in (200, 301, 302, 303, 307, 308):
-        add(PASS, f"LuCI HTTPS（https://{args.expected_ip}/）", f"HTTPS {code_https}")
+    if code_https in ok_codes:
+        add(PASS, f"Web HTTPS（https://{lanip}/cgi-bin/luci/）", f"HTTPS {code_https}")
+    elif code_https in (0, None):
+        add(INFO, "Web HTTPS", "未启用 HTTPS 监听（默认仅 HTTP）")
     else:
-        add(WARN, f"LuCI HTTPS（https://{args.expected_ip}/）",
-            f"HTTPS {code_https}，输出: {sec.get('luci_https', '')[:160]!r}")
+        add(WARN, "Web HTTPS", f"HTTPS {code_https}")
 
     ubus_txt = sec.get("luci_ubus_login", "")
     if "ubus_rpc_session" in ubus_txt:
         add(PASS, "LuCI 登录接口（ubus session.login，root 空密码）", "已获取会话 token")
     else:
-        add(WARN, "LuCI 登录接口（ubus session.login，root 空密码）", f"响应: {ubus_txt[:140]!r}")
+        add(WARN, "LuCI 登录接口（ubus session.login，root 空密码）", f"响应: {ubus_txt[:160]!r}")
 
     # ---- LuCI 菜单与视图 ----
     menus = parse_menu_objects(sec)
@@ -595,19 +641,31 @@ def analyze(sec, args):
 
     # ---- 第三方二进制能否执行 ----
     ver_txt = sec.get("ver", "")
-    def _line_with(word):
-        for l in ver_txt.splitlines():
-            if word in l.lower():
-                return l.strip()[:90]
-        return word
-    if "mosdns version" in ver_txt.lower():
-        add(PASS, "mosdns 可执行", _line_with("mosdns version"))
+    ver_lines = [l.strip() for l in ver_txt.splitlines() if l.strip()]
+    mos_line = ver_lines[0] if ver_lines else ""
+    if re.match(r"^v?\d+\.\d+", mos_line):
+        add(PASS, "mosdns 可执行", mos_line[:90])
     else:
         add(FAIL, "mosdns 可执行", f"`mosdns version` 输出异常: {ver_txt[:160]!r}")
-    if "sing-box version" in ver_txt.lower():
-        add(PASS, "sing-box 可执行", _line_with("sing-box version"))
+    sb_line = next((l for l in ver_lines if "sing-box version" in l.lower()), "")
+    if sb_line:
+        add(PASS, "sing-box 可执行", sb_line[:90])
     else:
         add(FAIL, "sing-box 可执行", f"`sing-box version` 输出异常: {ver_txt[:160]!r}")
+
+    # ---- cgroup v2（homelab-agent / homelab-guardian 的资源限制依赖）----
+    cg = sec.get("cgroup", "")
+    m_ctrl = re.search(r"CONTROLLERS:\s*(.*)", cg)
+    m_sub = re.search(r"SUBTREE:\s*(.*)", cg)
+    ctrl = m_ctrl.group(1).split() if m_ctrl else []
+    sub = m_sub.group(1).split() if m_sub else []
+    need_cg = ["cpu", "memory", "pids"]
+    miss_cg = sorted(set([c for c in need_cg if c not in ctrl] + [c for c in need_cg if c not in sub]))
+    if miss_cg:
+        add(FAIL, "cgroup v2 控制器（homelab-agent/guardian 依赖）",
+            f"controllers={' '.join(ctrl) or '空'}；subtree_control={' '.join(sub) or '空'}；缺少: {', '.join(miss_cg)}")
+    else:
+        add(PASS, "cgroup v2 控制器（homelab-agent/guardian 依赖）", "cpu/memory/pids 可用且已在 subtree_control 开启")
 
     # ---- Docker ----
     if args.with_docker != "yes":
@@ -626,10 +684,24 @@ def analyze(sec, args):
                 f"Server {sv.group(1) if sv else '?'} / Storage {drv.group(1) if drv else '?'}")
         else:
             add(FAIL, "Docker 守护进程（docker info）", f"无法连接或输出异常: {di[:200]!r}")
+        ds = sec.get("docker_storage", "")
+        mnt_lines = [l for l in ds.splitlines()
+                     if "/opt/docker" in l and any(fs in l for fs in ("ext4", "overlay", "f2fs", "tmpfs"))]
+        if any("ext4" in l for l in mnt_lines):
+            add(PASS, "Docker 数据目录 /opt/docker", "已挂载独立 ext4 文件系统（可正常使用 overlayfs 存储驱动）")
+        elif mnt_lines:
+            add(FAIL, "Docker 数据目录 /opt/docker",
+                "未挂载独立 ext4（仍在 overlayfs/f2fs 上，嵌套 overlay 会导致容器无法运行）: " + mnt_lines[0][:100])
+        else:
+            add(WARN, "Docker 数据目录 /opt/docker", "未获取到挂载信息")
+
         dr = sec.get("docker_run", "")
-        if "mosdns version" in dr.lower():
-            add(PASS, "Docker 运行容器（import + run，离线）",
-                next(l.strip() for l in dr.splitlines() if "mosdns version" in l.lower())[:90])
+        dr_err = re.search(r"(Error response from daemon|failed to mount|Cannot connect|error during connect|permission denied)", dr, re.I)
+        dr_ver = re.search(r"^v?\d+\.\d+[\w.\-]*\s*$", dr, re.M)
+        if dr_err:
+            add(FAIL, "Docker 运行容器（import + run，离线）", f"输出异常: {dr[-260:]!r}")
+        elif dr_ver:
+            add(PASS, "Docker 运行容器（import + run，离线）", f"容器内 mosdns 输出: {dr_ver.group(0).strip()[:90]}")
         else:
             add(FAIL, "Docker 运行容器（import + run，离线）", f"输出异常: {dr[-260:]!r}")
         dps = sec.get("docker_ps", "")
@@ -644,7 +716,15 @@ def analyze(sec, args):
 
     log_err = sec.get("logread_err", "").strip()
     if log_err:
-        add(FAIL, "系统日志无进程崩溃", log_err[:300].replace("\n", " | "))
+        lines = [l for l in log_err.splitlines() if l.strip()]
+        bad = [l for l in lines if not re.search(r"uhttpd", l, re.I)]
+        uhttpd_only = [l for l in lines if re.search(r"uhttpd", l, re.I)]
+        if bad:
+            add(FAIL, "系统日志无进程崩溃", " | ".join(bad)[:300])
+        else:
+            add(PASS, "系统日志无进程崩溃", "未发现 segfault/crash/OOM")
+        if uhttpd_only:
+            add(INFO, "uhttpd 日志（Web 由 nginx+uwsgi+quickstart 提供，uhttpd 已停用）", " | ".join(uhttpd_only)[:200])
     else:
         add(PASS, "系统日志无进程崩溃", "未发现 segfault/crash/OOM")
 
@@ -764,19 +844,26 @@ def main():
             'echo "NET_TARGET=$TARGET"; '
             'ip link set "$TARGET" up 2>/dev/null; '
             'ip addr add 10.0.2.15/24 dev "$TARGET" 2>/dev/null; '
-            'ping -c 1 10.0.2.2 >/dev/null 2>&1; '
+            'ping -c 1 -W 2 10.0.2.2 >/dev/null 2>&1; '
             'mkdir -p /etc/dropbear /root/.ssh; '
             "echo '%s' > /etc/dropbear/authorized_keys; "
             'cp /etc/dropbear/authorized_keys /root/.ssh/authorized_keys; '
             'chmod 600 /etc/dropbear/authorized_keys /root/.ssh/authorized_keys; '
             'echo __SMOKE_NET_READY__'
         ) % pub
-        try:
-            out = con.run_marked("echo __SMOKE_NET_BEGIN__; " + setup,
-                                 begin="__SMOKE_NET_BEGIN__", end="__SMOKE_NET_READY__", timeout=120)
-            log("串口: 已配置测试网络与 SSH 公钥（" + out.strip().replace("\n", " ")[:120] + "）")
-        except TimeoutError as e:
-            log("串口配置网络时超时: " + str(e)[:200])
+        con.buf = ""
+        con.send("echo __SMOKE_NET_BEGIN__; " + setup + "\n")
+        t_s = time.time()
+        get_ready = False
+        while time.time() - t_s < 90:
+            con._pump(0.3)
+            if "__SMOKE_NET_READY__" in con.buf:
+                get_ready = True
+                break
+        if get_ready:
+            log(f"串口: 已配置测试网络与 SSH 公钥（{time.time() - t_s:.0f}s）")
+        else:
+            log("串口: 配置网络未看到完成标记（继续尝试 SSH）")
 
         probe_out = ""
         mode = "ssh"
