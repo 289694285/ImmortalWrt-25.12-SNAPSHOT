@@ -24,4 +24,15 @@ find "$BASE_DIR" -mindepth 2 -maxdepth 2 -type f -name "*.apk" ! -path "$TEMP_DI
   -exec echo "👉 Found:" {} \; \
   -exec cp -v {} "$TARGET_DIR"/ \;
 
+# 3. 收集工作流预下载的自定义 Release APK（HomeLab / Bing Wallpaper / OBR）
+CUSTOM_APK_DIR="/home/build/immortalwrt/custom-apks"
+[ -d "$CUSTOM_APK_DIR" ] || CUSTOM_APK_DIR="custom-apks"
+if [ -d "$CUSTOM_APK_DIR" ]; then
+  for custom_apk in "$CUSTOM_APK_DIR"/*.apk; do
+    [ -e "$custom_apk" ] || continue
+    echo "👉 Custom APK:" "$custom_apk"
+    cp -v "$custom_apk" "$TARGET_DIR"/
+  done
+fi
+
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
