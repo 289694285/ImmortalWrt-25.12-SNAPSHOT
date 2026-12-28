@@ -121,35 +121,31 @@ grep -q 'truncate -s $(2) $(1)' /home/build/immortalwrt/include/image.mk && echo
 grep -q 'conv=notrunc,sparse' /home/build/immortalwrt/scripts/gen_image_generic.sh && echo "Patched gen_image_generic.sh to use sparse output"
 
 
-# ===== apk 索引自检：定位导致 packages.adb 生成失败的包 =====
+# ===== apk 索引预检：确保 apk mkndx 能正常生成 packages.adb =====
 APK_BIN="$(command -v apk 2>/dev/null || true)"
 if [ -x /home/build/immortalwrt/staging_dir/host/bin/apk ]; then
     APK_BIN=/home/build/immortalwrt/staging_dir/host/bin/apk
 fi
-if [ -n "$APK_BIN" ] && [ -d packages ]; then
-    echo "🔎 apk 索引自检: $APK_BIN"
-    "$APK_BIN" --version 2>&1 | head -2 || true
+if [ -n "$APK_BIN" ] && [ -d packages ] && [ -n "$(ls packages/*.apk 2>/dev/null)" ]; then
+    echo "🔎 apk 索引预检: $APK_BIN ($("$APK_BIN" --version 2>&1 | head -1))"
     rm -f /tmp/_test_index.adb /tmp/_mkndx_all.log
     ( cd packages && "$APK_BIN" mkndx --allow-untrusted --output /tmp/_test_index.adb *.apk ) > /tmp/_mkndx_all.log 2>&1
     rc=$?
     if [ $rc -ne 0 ] || [ ! -s /tmp/_test_index.adb ]; then
-        echo "⚠️ 整体 mkndx 失败 rc=$rc，日志如下："
-        tail -80 /tmp/_mkndx_all.log
+        echo "❌ 整体 mkndx 失败 rc=$rc，日志如下："
+        tail -40 /tmp/_mkndx_all.log
         echo "🔎 逐包定位："
         for f in packages/*.apk; do
             b="$(basename "$f")"
             rm -f /tmp/_one.adb
-            out="$( cd packages && "$APK_BIN" mkndx --allow-untrusted --output /tmp/_one.adb "$b" 2>&1 )"
-            rc1=$?
-            if [ $rc1 -ne 0 ] || [ ! -s /tmp/_one.adb ]; then
-                echo "❌ $b (rc=$rc1): $out"
+            if ! ( cd packages && "$APK_BIN" mkndx --allow-untrusted --output /tmp/_one.adb "$b" ) >/dev/null 2>&1 || [ ! -s /tmp/_one.adb ]; then
+                echo "❌ $b"
             fi
         done
+        echo "❌ packages.adb 无法生成，终止构建（请检查 v2 格式 APK 是否已转换为 v3）"
         exit 1
-    else
-        echo "✅ 整体 mkndx 自检通过"
-        cat /tmp/_mkndx_all.log | tail -3
     fi
+    echo "✅ apk 索引预检通过（packages.adb $(wc -c < /tmp/_test_index.adb) bytes）"
 fi
 
 make image PROFILE="generic" PACKAGES="$PACKAGES" FILES="/home/build/immortalwrt/files" ROOTFS_PARTSIZE=$PROFILE
