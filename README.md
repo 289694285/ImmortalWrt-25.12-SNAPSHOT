@@ -52,12 +52,14 @@ PACKAGES.md                  # 软件包说明
 | mihomo 内核（仅 ssr-plus 启用时） | v1.19.24 | **v1.19.36** | `mihomo-linux-amd64-compatible-v1.19.36.gz` |
 | Open-Box 透明代理 | — | **0.1.526** | `open-box 0.1.526-r0`（内置 sing-box / mihomo 双内核与 GeoSite / GeoIP） |
 | iStore 商店 | 0.2.0-r3 | **0.2.1-r1** | `luci-app-store 0.2.1-r1`、`luci-lib-taskd 1.0.26`、`luci-lib-xterm 4.18.0`、`taskd 1.0.3-r2` |
+| Samba4 网络共享 | — | **4.22.7-r3** | `samba4-server 4.22.7-r3`、`samba4-utils 4.22.7-r3`、`luci-app-samba4 26.298.29275~c84adb9`、`luci-i18n-samba4-zh-cn 26.353.78055~f868ae9` |
 
 - **流量监控升级到 0.12.12 版本**（原 0.11）：前后端必须同版本，构建脚本会自动下载校验并清理 `extra-packages` 中的旧版 0.11；使用前请在网络设置中关闭**硬件流量卸载**与 **Turbo ACC**，升级后在 LuCI「网络 → Bandix → 设置」确认已勾选启用并选对 LAN 接口；
 - **内置自建应用**：`luci-app-homelab 1.0-r7`、`luci-app-bing-wallpaper 2.0-r5`、`luci-app-obr 1.0-r12` 已随固件集成，均由 `shell/apk-prepare-packages.sh` 下载并校验 SHA256，升级固件时会自动替换旧版 APK；HomeLab 的管理密码与站点配置保存在 `/overlay/apps/hl-home/`，升级保留配置时不会丢失；
 - **Lucky Wanji 3.8.1-r1**：构建时自动替换第三方仓库中的旧版 Lucky；
 - **Open-Box 0.1.526**：构建时自动下载并校验官方 OpenWrt 25 x64 apk，刷机后 LuCI「服务 → Open-Box」可直接打开面板（默认端口 3036，首次打开设置面板密码）；需至少 256MB 内存与 256MB 可用存储，与 OpenClash / PassWall 等代理同时启用时请勿重复配置相同防火墙规则；
 - **iStore 商店升级到 0.2.1-r1**（原 0.2.0-r3）：构建时自动下载并校验官方 `repo-apk` 源的 OpenWrt 25.12 apk 套件（`luci-app-store 0.2.1-r1`、`luci-lib-taskd 1.0.26`、`luci-lib-xterm 4.18.0`、`taskd 1.0.3-r2`），替换第三方仓库里的 0.2.0-r3；仅工作流勾选 `enable_store=true` 时随固件安装；
+- **Samba4 网络共享**：由 ImmortalWrt 25.12 官方软件源直接集成 `samba4-server`、`samba4-utils`、`luci-app-samba4` 与中文语言包，无需额外下载；刷机后在 LuCI「服务 → 网络共享」添加共享目录即可通过 `\\路由器IP` 访问（USB 磁盘请先在「系统 → 挂载点」挂载）；请勿与 KSMBD 同时启用；
 - **刷写新固件前**：建议先在 LuCI「系统 → 备份/升级」导出配置（`luci-app-obr` 也可一键备份）；若从旧版固件平滑升级遇到插件异常，可在升级时选择「不保留配置」重新初始化，再按需恢复配置；
 - **查看升级结果**：固件构建日志中会出现 `升级提示` 与版本替换记录，构建完成后可在路由器执行 `apk info -e bandix luci-app-bandix luci-app-homelab` 核对已安装版本。
 
