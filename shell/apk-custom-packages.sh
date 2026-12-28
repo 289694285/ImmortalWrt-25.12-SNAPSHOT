@@ -16,7 +16,7 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES bash quickfile luci-app-quickfile luci-i18n-qu
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-partexp luci-i18n-partexp-zh-cn"
 # 新增 Bandix 流量监控（0.12.12，前后端匹配：bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + 简体中文包，由 shell/apk-prepare-packages.sh 下载并校验 SHA256）by github timsaya
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES curl luci-lib-jsonc jsonfilter bandix luci-app-bandix luci-i18n-bandix-zh-cn"
-# 升级提示：由 0.11 升至 0.12.12，前后端必须同版本；使用前请关闭硬件流量卸载与 Turbo ACC，升级后在 LuCI 网络→Bandix 设置中确认启用并选择 LAN 接口
+# 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；后端 bandix 0.12.12-r1、前端 luci-app-bandix 0.12.12-r5、中文包 luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；前后端必须同版本，使用前请关闭硬件流量卸载与 Turbo ACC，升级后在 LuCI 网络→Bandix 设置中确认启用并选择 LAN 接口
 # 新增ssrp apk
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES kmod-nft-tproxy kmod-nft-socket xray-core naiveproxy luci-app-ssr-plus luci-i18n-ssr-plus-zh-cn"
 # 新增passwall2 apk
