@@ -138,5 +138,18 @@ rm -f "$TARGET_DIR/luci-app-uninstall-"*.apk "$TARGET_DIR/luci-app-uninstall_"*.
 find "$UNINSTALL_UNPACK" -maxdepth 1 -type f -name "luci-app-uninstall-*.apk" -exec cp -v {} "$TARGET_DIR"/ \;
 echo "⬆️ 升级提示：新增高级卸载 1.2.6-r1"
 
-echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+# 6. 看门狗 watchdog 1.0.6（sirpdboy，含界面、中文语言包与 watchdog 服务）
+download_custom_apk "luci-app-watchdog-1.0.6-r20250717.apk" \
+  "https://github.com/sirpdboy/luci-app-watchdog/releases/download/v1.0.6/luci-app-watchdog-1.0.6-r20250717.apk" \
+  "d36b550adf0fa20b984c8693725873b5f3247c44697717373d82000f46072fbc" || exit 1
+
+download_custom_apk "luci-i18n-watchdog-zh-cn-25.191.07803.ff47685.apk" \
+  "https://github.com/sirpdboy/luci-app-watchdog/releases/download/v1.0.6/luci-i18n-watchdog-zh-cn-25.191.07803.ff47685.apk" \
+  "139834a428ca23bc82bec287e401efc33630c7019d5e191e6eb15bd6c249d6e3" || exit 1
+
+download_custom_apk "watchdog-1-r5.apk" \
+  "https://github.com/sirpdboy/luci-app-watchdog/releases/download/v1.0.6/watchdog-1-r5.apk" \
+  "2394bd852863c975cff366979368ee74d0794c1c16290ae09e536cf74a83287f" || exit 1
+
+echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
