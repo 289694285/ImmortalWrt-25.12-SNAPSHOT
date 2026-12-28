@@ -112,5 +112,31 @@ done
 find "$MOSDNS_UNPACK" -type f -name "*.apk" -exec cp -v {} "$TARGET_DIR"/ \;
 echo "⬆️ 升级提示：MosDNS 已升级到 v5.3.4-r15"
 
-echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+# 5. 高级卸载 1.2.6-r1（从 run 包提取 OpenWrt 25.12 apk 格式安装包）
+UNINSTALL_RUN="$CUSTOM_APK_DIR/luci-app-uninstall-1.2.6.run"
+UNINSTALL_URL="https://plugin.vumstar.com/download/luci-app-uninstall.run"
+UNINSTALL_SHA="30ab6871d6fcbcbf81d70e2fcfadc4e8497bcc51dfe65389379a8e0abc4b7c26"
+if [ -f "$UNINSTALL_RUN" ] && [ "$(sha256sum "$UNINSTALL_RUN" | awk '{print $1}')" = "$UNINSTALL_SHA" ]; then
+    echo "✅ 已存在且校验通过: $(basename "$UNINSTALL_RUN")"
+else
+    echo "⬇️ 下载高级卸载 1.2.6-r1 ..."
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --connect-timeout 30 -o "$UNINSTALL_RUN" "$UNINSTALL_URL" || exit 1
+    else
+        wget -qO "$UNINSTALL_RUN" "$UNINSTALL_URL" || exit 1
+    fi
+    got="$(sha256sum "$UNINSTALL_RUN" | awk '{print $1}')"
+    if [ "$got" != "$UNINSTALL_SHA" ]; then
+        echo "❌ SHA256 校验失败: luci-app-uninstall.run (期望 $UNINSTALL_SHA, 实际 $got)" >&2
+        exit 1
+    fi
+fi
+UNINSTALL_UNPACK="$TEMP_DIR/uninstall"
+mkdir -p "$UNINSTALL_UNPACK"
+sh "$UNINSTALL_RUN" --target "$UNINSTALL_UNPACK" --noexec || exit 1
+rm -f "$TARGET_DIR/luci-app-uninstall-"*.apk "$TARGET_DIR/luci-app-uninstall_"*.apk
+find "$UNINSTALL_UNPACK" -maxdepth 1 -type f -name "luci-app-uninstall-*.apk" -exec cp -v {} "$TARGET_DIR"/ \;
+echo "⬆️ 升级提示：新增高级卸载 1.2.6-r1"
+
+echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
