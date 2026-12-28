@@ -27,11 +27,15 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES bandix luci-app-bandix luci-i18n-bandix-zh-cn"
 # Lucky Wanji（3.8.1-r1；构建时用工作流下载的 lucky-3.8.1-r1.apk、luci-app-lucky-3.0.0-r31.apk、luci-i18n-lucky-zh-cn-0.261104.04254.apk 替换上游旧版）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-lucky lucky luci-i18n-lucky-zh-cn"
 
-# 自定义 GitHub Release APK（工作流预下载到 custom-apks/，由 shell/apk-prepare-packages.sh 放入 packages/）
-# luci-app-homelab 1.0-r7: https://github.com/289694285/luci-app-homelab/releases/download/1.0-r7/luci-app-homelab-1.0-r7.apk
-# luci-app-bing-wallpaper 2.0-r5: https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk
-# luci-app-obr 1.0-r12: https://github.com/289694285/luci-app-obr/releases/download/1.0-r12/luci-app-obr-1.0-r12.apk
-CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-homelab luci-app-bing-wallpaper luci-app-obr"
+# 新增 HomeLab OS 家庭实验室控制台（1.0-r7，含 agent + Web UI + LuCI 入口，首次安装设置管理密码）by github 289694285
+# 来源 https://github.com/289694285/luci-app-homelab/releases/download/1.0-r7/luci-app-homelab-1.0-r7.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-homelab"
+# 新增必应每日壁纸（2.0-r5，主题独立、不依赖第三方插件、DNS 兜底、后台自愈静默应用）by github 289694285
+# 来源 https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES busybox luci-base luci-app-bing-wallpaper"
+# 新增 OBR 一键备份与还原（1.0-r12，真实阶段备份进度）by github 289694285
+# 来源 https://github.com/289694285/luci-app-obr/releases/download/1.0-r12/luci-app-obr-1.0-r12.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-obr"
 # daed 升级到1.28.0
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-daed-zh-cn"
 # 任务设置 by sirpdboy
