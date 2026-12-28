@@ -29,28 +29,20 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-lucky lucky luci-i18n-lucky-zh-cn"
 
 # 新增 HomeLab OS 家庭实验室控制台（1.0-r7，含 agent + Web UI + LuCI 入口，首次安装设置管理密码）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-homelab"
-
 # 新增必应每日壁纸（2.0-r5，主题独立、不依赖第三方插件、DNS 兜底、后台自愈静默应用）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES busybox luci-base luci-app-bing-wallpaper"
-
 # 新增 OBR 一键备份与还原（1.0-r12，真实阶段备份进度）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-obr"
-
 # 新增高级卸载（1.2.6-r1）by YT Vedio Talk
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-uninstall"
-
 # 新增看门狗 watchdog（1.0.6）by sirpdboy
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-watchdog luci-i18n-watchdog-zh-cn"
-
 # 新增 Open-Box 透明代理（0.1.526，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP 数据，面板端口 3036）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES open-box"
-
 # daed 升级到 1.28.0
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-daed-zh-cn"
-
 # 任务设置 by sirpdboy
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-taskplan luci-i18n-taskplan-zh-cn"
-
 # MosDNS
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-mosdns luci-i18n-mosdns-zh-cn"
 
