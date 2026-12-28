@@ -84,5 +84,5 @@ download_custom_apk "luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk" \
   "https://github.com/timsaya/luci-app-bandix/releases/download/v0.12.12-r5/luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk" \
   "0dfe8b87f1f20771d8bced79c65507a86ace837edebcfea5058b78f7b2a2bd84" "luci-i18n-bandix-zh-cn" || exit 1
 
-echo "⬆️ 升级提示：Bandix 已升级至 0.12.12（前后端匹配），HomeLab 1.0-r7 / Bing Wallpaper 2.0-r5 / OBR 1.0-r12 已就位；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
