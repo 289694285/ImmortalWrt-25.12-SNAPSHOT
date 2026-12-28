@@ -15,8 +15,10 @@ while [ $i -lt 120 ]; do
   if [ -x /etc/init.d/dockerd ] && /etc/init.d/dockerd enabled 2>/dev/null; then
     ubus call service list '{"name":"dockerd"}' 2>/dev/null | grep -qE '"running"[[:space:]]*:[[:space:]]*true' || ok=0
   fi
-  # Web 前端（nginx+uwsgi）就绪：/cgi-bin/luci/ 必须返回非 000 的 HTTP 状态
+  # Web 前端（nginx+uwsgi）就绪：/cgi-bin/luci/ 必须返回非 000 的 HTTP 状态（HTTP 302 + HTTPS 均需可用）
   code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1/cgi-bin/luci/ 2>/dev/null)
+  case "$code" in ""|000) ok=0 ;; esac
+  code=$(curl -sk -o /dev/null -m 3 -w '%{http_code}' https://127.0.0.1/cgi-bin/luci/ 2>/dev/null)
   case "$code" in ""|000) ok=0 ;; esac
   [ "$ok" = "1" ] && break
   sleep 2
@@ -98,25 +100,30 @@ echo
 curl -s -m 8 -o /tmp/smoke_login.html -w 'HTTP:%{http_code} SIZE:%{size_download}\n' http://127.0.0.1/cgi-bin/luci/ 2>&1
 head -c 200 /tmp/smoke_login.html 2>&1
 echo
+echo "REDIRECT:$(curl -s -m 8 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1/cgi-bin/luci/ 2>&1)"
+echo "REDIRECT_ROOT:$(curl -s -m 8 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1/ 2>&1)"
 
 sec luci_http_ip
 LANIP=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{sub(/\/.*/,"",$2); print $2; exit}')
 echo "LANIP=$LANIP"
 if [ -n "$LANIP" ]; then
   curl -s -m 8 -o /dev/null -w 'HTTP:%{http_code}\n' "http://$LANIP/cgi-bin/luci/" 2>&1
+  echo "REDIRECT_IP:$(curl -s -m 8 -o /dev/null -w '%{http_code} %{redirect_url}' "http://$LANIP/cgi-bin/luci/" 2>&1)"
 fi
 
 sec luci_https
+echo "CERT:$(ls -l /etc/nginx/conf.d/_lan.crt /etc/nginx/conf.d/_lan.key 2>&1 | tr '\n' ' ')"
+echo "HTTPS_LOCAL:$(curl -sk -m 8 -o /tmp/smoke_https.html -w '%{http_code} %{size_download}' https://127.0.0.1/cgi-bin/luci/ 2>&1)"
 if [ -n "$LANIP" ]; then
-  curl -sk -m 8 -o /dev/null -w 'HTTPS:%{http_code}\n' "https://$LANIP/cgi-bin/luci/" 2>&1
+  curl -sk -m 8 -o /dev/null -w 'HTTPS:%{http_code} %{size_download}\n' "https://$LANIP/cgi-bin/luci/" 2>&1
 else
-  echo "HTTPS:000"
+  echo "HTTPS:000 0"
 fi
 
 sec luci_ubus_login
-curl -s -m 10 -H 'Content-Type: application/json' \
+curl -sk -m 10 -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":""}]}' \
-  http://127.0.0.1/ubus 2>&1
+  https://127.0.0.1/ubus 2>&1
 echo
 
 sec menu_list

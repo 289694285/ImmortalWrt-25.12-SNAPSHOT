@@ -153,17 +153,31 @@ if [ -f /usr/bin/quickfile ]; then
     uci del nginx._lan 2>/dev/null
     uci del nginx._redirect2ssl 2>/dev/null
 
+    # 443 提供 LuCI（自签证书自动生成），80 统一 302 跳转到 HTTPS
+    # （uhttpd 已停用，原 redirect_https / HTTP→HTTPS 重定向功能由 nginx 接管）
     uci add nginx server
     uci rename nginx.@server[-1]='_lan'
 
     uci set nginx._lan.server_name='_lan'
-    uci add_list nginx._lan.listen='80 default_server'
-    uci add_list nginx._lan.listen='[::]:80 default_server'
+    uci add_list nginx._lan.listen='443 ssl default_server'
+    uci add_list nginx._lan.listen='[::]:443 ssl default_server'
     uci add_list nginx._lan.include='conf.d/*.locations'
+    uci set nginx._lan.uci_manage_ssl='self-signed'
+    uci set nginx._lan.ssl_certificate='/etc/nginx/conf.d/_lan.crt'
+    uci set nginx._lan.ssl_certificate_key='/etc/nginx/conf.d/_lan.key'
+    uci set nginx._lan.ssl_session_cache='shared:SSL:32k'
+    uci set nginx._lan.ssl_session_timeout='64m'
     uci set nginx._lan.access_log='off; # logd openwrt'
 
+    uci add nginx server
+    uci rename nginx.@server[-1]='_redirect2ssl'
+    uci set nginx._redirect2ssl.server_name='_redirect2ssl'
+    uci add_list nginx._redirect2ssl.listen='80'
+    uci add_list nginx._redirect2ssl.listen='[::]:80'
+    uci set nginx._redirect2ssl.return='302 https://$host$request_uri'
+
     uci commit nginx
-    echo "fix quickfile nginx config" >>$LOGFILE
+    echo "fix quickfile nginx config (https + http->https redirect)" >>$LOGFILE
 fi
 
 # 若安装了dockerd 则设置docker的防火墙规则

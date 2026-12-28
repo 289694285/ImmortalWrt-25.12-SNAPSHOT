@@ -23,6 +23,7 @@
 - 集成 **Bandix 流量监控 0.12.12**：构建前下载 `bandix-0.12.12-r1_x86_64.apk`、`luci-app-bandix-0.12.12-r5_all.apk`、`luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk` 并校验 SHA256，自动替换 extra-packages 中的旧版 0.11；
 - 集成 **Lucky Wanji 3.8.1-r1**：构建前下载 `lucky-3.8.1-r1.apk`、`luci-app-lucky-3.0.0-r31.apk`、`luci-i18n-lucky-zh-cn-0.261104.04254.apk` 并校验 SHA256；`x86-64/build25.sh` 中删除旧版 Lucky 并替换为上述新包；构建后用 manifest 断言 `lucky - 3.8.1-r1`；
 - 支持 `1G / 2G / 3G / 4G / 10G / 20G / 30G` 根分区：`Image/pad-to` 改用 `truncate` 生成稀疏文件，`gen_image_generic.sh` 启用 `conv=notrunc,sparse`；
+- **Web 栈与 HTTP→HTTPS 重定向**：停用 uhttpd（改名 `uhttpd.disabled`，避免其触发器重新拉起后抢占 80 端口导致 nginx 崩溃），由 nginx + uwsgi + quickstart 提供 LuCI；nginx 启用 443 端口（自签证书自动生成），80 端口统一 302 跳转到 HTTPS，保留原 uhttpd 的 HTTP→HTTPS 重定向功能；
 - 可选集成 store 商店（`enable_store`）；
 - 安全校验：manifest 中 `uhttpd` 不能为存在漏洞的旧版本。
 

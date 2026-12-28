@@ -454,7 +454,7 @@ def analyze(sec, args):
                 ports.add(int(parts[1].rsplit(":", 1)[1], 16))
             except ValueError:
                 pass
-    missing_ports = [p for p in (80, 22) if p not in ports]
+    missing_ports = [p for p in (80, 443, 22) if p not in ports]
     if missing_ports:
         add(FAIL, "端口监听", f"未监听端口 {missing_ports}，已监听: {sorted(ports)}")
     else:
@@ -549,51 +549,72 @@ def analyze(sec, args):
     else:
         add(INFO, "其余服务自启", "全部 ENABLED: " + ", ".join(soft_enable))
 
-    # ---- Web / LuCI（本固件为 nginx + uwsgi + quickstart，不是 uhttpd）----
+    # ---- Web / LuCI（本固件为 nginx + uwsgi + quickstart，不是 uhttpd；80 跳转 443）----
     http_txt = sec.get("luci_http", "")
     ok_codes = (200, 301, 302, 303, 307, 308, 401, 403)
-    m_luci = re.search(r"(?:^|\n)HTTP:(\d+) SIZE:(\d+)", http_txt)
-    code = int(m_luci.group(1)) if m_luci else None
-    body_size = int(m_luci.group(2)) if m_luci else 0
+    redir_codes = (301, 302, 303, 307, 308)
+
+    def _parse_redirect(txt, key):
+        m = re.search(r"(?:^|\n)" + key + r":(\d+)\s*(\S*)", txt)
+        if not m:
+            return None, ""
+        return int(m.group(1)), m.group(2)
+
     m_root = re.search(r"(?:^|\n)ROOT_HTTP:(\d+) SIZE:(\d+)", http_txt)
     root_code = int(m_root.group(1)) if m_root else None
-    title_m = re.search(r"<title>([^<]+)</title>", http_txt, re.I)
-    page_title = title_m.group(1).strip() if title_m else ""
-    if code in ok_codes and body_size > 200:
-        add(PASS, "Web 页面（http://127.0.0.1/cgi-bin/luci/）",
-            f"HTTP {code}，{body_size} 字节" + (f"，页面: {page_title}" if page_title else ""))
+    ip_txt = sec.get("luci_http_ip", "")
+    m_lan = re.search(r"^LANIP=(\S+)\s*$", ip_txt, re.M)
+    lanip = m_lan.group(1) if m_lan else ""
+
+    # HTTP→HTTPS 重定向（127.0.0.1 与 LAN IP）
+    rc, rurl = _parse_redirect(http_txt, "REDIRECT")
+    rc_root, rurl_root = _parse_redirect(http_txt, "REDIRECT_ROOT")
+    rc_ip, rurl_ip = _parse_redirect(ip_txt, "REDIRECT_IP")
+    lan_redir_ok = (not lanip) or (rc_ip in redir_codes and rurl_ip.lower().startswith("https://"))
+    if rc in redir_codes and rurl.lower().startswith("https://") and lan_redir_ok:
+        detail = f"HTTP {rc} → {rurl}"
+        if rc_root in redir_codes:
+            detail += f"；根路径 HTTP {rc_root} → {rurl_root}"
+        if lanip:
+            detail += f"；LAN({lanip}) HTTP {rc_ip} → {rurl_ip}"
+        add(PASS, "HTTP→HTTPS 重定向（80→443）", detail)
     else:
-        add(FAIL, "Web 页面（http://127.0.0.1/cgi-bin/luci/）", f"HTTP {code}，响应: {http_txt[:160]!r}")
-    if root_code in ok_codes:
+        add(FAIL, "HTTP→HTTPS 重定向（80→443）",
+            f"127.0.0.1: HTTP {rc} → {rurl}；根路径 HTTP {rc_root} → {rurl_root}；"
+            f"LAN({lanip or '无'}): HTTP {rc_ip} → {rurl_ip}")
+
+    # HTTPS 页面（127.0.0.1 与 LAN IP）
+    https_txt = sec.get("luci_https", "")
+    m_hl = re.search(r"^HTTPS_LOCAL:(\d+)\s+(\d+)", https_txt, re.M)
+    hl_code = int(m_hl.group(1)) if m_hl else None
+    hl_size = int(m_hl.group(2)) if m_hl else 0
+    m_h = re.search(r"^HTTPS:(\d+)\s+(\d+)", https_txt, re.M)
+    h_code = int(m_h.group(1)) if m_h else None
+    h_size = int(m_h.group(2)) if m_h else 0
+    if hl_code in ok_codes and hl_size > 0:
+        add(PASS, "Web 页面（https://127.0.0.1/cgi-bin/luci/）", f"HTTPS {hl_code}，{hl_size} 字节")
+    else:
+        add(FAIL, "Web 页面（https://127.0.0.1/cgi-bin/luci/）",
+            f"HTTPS {hl_code}，{hl_size} 字节；{https_txt[:200]!r}")
+    if lanip:
+        if h_code in ok_codes and h_size > 0:
+            add(PASS, f"Web 页面（https://{lanip}/cgi-bin/luci/）", f"HTTPS {h_code}，{h_size} 字节")
+        else:
+            add(FAIL, f"Web 页面（https://{lanip}/cgi-bin/luci/）", f"HTTPS {h_code}，{h_size} 字节")
+    else:
+        add(WARN, "Web 页面（LAN IP 访问）", "未获取到 br-lan IPv4 地址")
+    if root_code in redir_codes:
+        add(PASS, "Web 页面（http://127.0.0.1/）", f"HTTP {root_code}（重定向到 HTTPS）")
+    elif root_code in ok_codes:
         add(PASS, "Web 页面（http://127.0.0.1/）", f"HTTP {root_code}")
     else:
         add(WARN, "Web 页面（http://127.0.0.1/）", f"HTTP {root_code}")
 
-    ip_txt = sec.get("luci_http_ip", "")
-    m_lan = re.search(r"^LANIP=(\S+)\s*$", ip_txt, re.M)
-    lanip = m_lan.group(1) if m_lan else ""
-    code_ip = parse_http_code(ip_txt, "HTTP")
-    if lanip:
-        if code_ip in ok_codes:
-            add(PASS, f"Web 页面（http://{lanip}/cgi-bin/luci/）", f"HTTP {code_ip}")
-        else:
-            add(FAIL, f"Web 页面（http://{lanip}/cgi-bin/luci/）", f"HTTP {code_ip}")
-    else:
-        add(WARN, "Web 页面（LAN IP 访问）", "未获取到 br-lan IPv4 地址")
-
-    code_https = parse_http_code(sec.get("luci_https", ""), "HTTPS")
-    if code_https in ok_codes:
-        add(PASS, f"Web HTTPS（https://{lanip}/cgi-bin/luci/）", f"HTTPS {code_https}")
-    elif code_https in (0, None):
-        add(INFO, "Web HTTPS", "未启用 HTTPS 监听（默认仅 HTTP）")
-    else:
-        add(WARN, "Web HTTPS", f"HTTPS {code_https}")
-
     ubus_txt = sec.get("luci_ubus_login", "")
     if "ubus_rpc_session" in ubus_txt:
-        add(PASS, "LuCI 登录接口（ubus session.login，root 空密码）", "已获取会话 token")
+        add(PASS, "LuCI 登录接口（https://127.0.0.1/ubus，root 空密码）", "已获取会话 token")
     else:
-        add(WARN, "LuCI 登录接口（ubus session.login，root 空密码）", f"响应: {ubus_txt[:160]!r}")
+        add(WARN, "LuCI 登录接口（https://127.0.0.1/ubus，root 空密码）", f"响应: {ubus_txt[:160]!r}")
 
     # ---- LuCI 菜单与视图 ----
     menus = parse_menu_objects(sec)
