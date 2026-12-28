@@ -203,3 +203,75 @@ jobs:
         token: ${{ secrets.GITHUB_TOKEN }}
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  smoke-test:
+    name: QEMU Smoke Test
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+    - name: Install QEMU
+      run: |
+        set -e
+        export DEBIAN_FRONTEND=noninteractive
+        sudo -E apt-get update -qq
+        sudo -E apt-get install -y -qq qemu-system-x86 ovmf
+        qemu-system-x86_64 --version | head -1
+        ls /usr/share/OVMF/ 2>/dev/null | head -5 || true
+        if [ -w /dev/kvm ]; then echo "KVM 可用"; else echo "KVM 不可用，使用 TCG 软件模拟"; fi
+    - name: Download firmware from release
+      run: |
+        set -euo pipefail
+        RUN_NUMBER="${{ github.run_number }}"
+        REPO="${{ github.repository }}"
+        if sudo mkdir -p /mnt/smoke 2>/dev/null && sudo chown "$(id -u):$(id -g)" /mnt/smoke; then
+          WORK=/mnt/smoke
+        else
+          WORK="$RUNNER_TEMP/smoke"
+          mkdir -p "$WORK"
+        fi
+        echo "WORK=$WORK" >> "$GITHUB_ENV"
+        df -h "$WORK"
+        SUM_FILE="sha256sum-run${RUN_NUMBER}.txt"
+        curl -fsSL --retry 3 --retry-delay 5 -o "$WORK/$SUM_FILE" \
+          "https://github.com/${REPO}/releases/download/Autobuild-x86-64/${SUM_FILE}"
+        cat "$WORK/$SUM_FILE"
+        HASH=$(awk 'NR==1{print $1}' "$WORK/$SUM_FILE")
+        IMG_NAME=$(awk 'NR==1{print $2}' "$WORK/$SUM_FILE" | sed 's/^\*//' | xargs -r basename)
+        echo "固件: $IMG_NAME  期望 SHA256: $HASH"
+        curl -fsSL --retry 3 --retry-delay 5 -o "$WORK/fw.img.gz" \
+          "https://github.com/${REPO}/releases/download/Autobuild-x86-64/${IMG_NAME}"
+        echo "$HASH  $WORK/fw.img.gz" | sha256sum -c -
+        echo "校验通过，解压为稀疏文件..."
+        time gzip -dc "$WORK/fw.img.gz" | dd of="$WORK/fw.img" bs=1M conv=sparse status=none
+        rm -f "$WORK/fw.img.gz"
+        ls -lh "$WORK/fw.img"
+        du -sh "$WORK/fw.img"
+        df -h "$WORK"
+    - name: Boot in QEMU and run smoke checks
+      run: |
+        python3 x86-64/smoke_test.py \
+          --work "$WORK" \
+          --image "$WORK/fw.img" \
+          --expected-ip "${{ github.event.inputs.custom_router_ip }}" \
+          --profile "${{ github.event.inputs.profile }}" \
+          --with-docker "${{ github.event.inputs.include_docker }}" \
+          --probe x86-64/smoke-probe.sh \
+          --serial-log "$WORK/serial.log"
+    - name: Collect smoke test logs
+      if: always()
+      run: |
+        mkdir -p smoke-artifacts
+        if [ -n "${WORK:-}" ] && [ -d "$WORK" ]; then
+          cp -f "$WORK/smoke-report.md" "$WORK/guest-probe.log" "$WORK/serial.log" "$WORK/qemu.err" smoke-artifacts/ 2>/dev/null || true
+        fi
+        ls -la smoke-artifacts || true
+    - name: Upload smoke test logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: smoke-test-run${{ github.run_number }}
+        path: smoke-artifacts/
+        if-no-files-found: ignore
+        retention-days: 14
