@@ -33,6 +33,9 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-homelab"
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES busybox luci-base luci-app-bing-wallpaper"
 # 新增 OBR 一键备份与还原（1.0-r12，真实阶段备份进度）by github 289694285
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-obr"
+
+#高级卸载 by YT Vedio Talk
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-uninstall"
 # daed 升级到1.28.0
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-daed-zh-cn"
 # 任务设置 by sirpdboy
