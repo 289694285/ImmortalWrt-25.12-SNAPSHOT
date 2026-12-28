@@ -31,7 +31,7 @@
   build-x86-64-25.12.x.yml   # 25.12 系列构建（1G~30G，支持 store / Docker / PPPoE）
 x86-64/
   build25.sh                 # 25.12 构建脚本（含 Lucky Wanji 替换与大分区补丁）
-  imm25.config / imm.config  # ImageBuilder 配置
+  imm25.config               # ImageBuilder 配置
 shell/                       # 软件包列表与第三方仓库准备脚本
 files/etc/uci-defaults/      # 首次启动初始化脚本（99-custom.sh）
 PACKAGES.md                  # 软件包说明
