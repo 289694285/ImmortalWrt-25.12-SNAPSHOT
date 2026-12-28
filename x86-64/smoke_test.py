@@ -1,0 +1,831 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""QEMU 冒烟测试：启动刚构建的 ImmortalWrt x86-64 镜像，检查核心服务与第三方软件是否真的能正常运行。
+
+流程：
+  1. 启动 QEMU（有 KVM 用 KVM，否则 TCG），镜像为 GPT+EFI 时用 OVMF 引导；
+  2. 通过串口登录（root 空密码），临时给 LAN 网卡加 10.0.2.15/24 并写入本次生成的 SSH 公钥；
+  3. 通过 SSH 执行 smoke-probe.sh 采集信息（SSH 不通时回退到串口执行）；
+  4. 解析结果输出 PASS/FAIL/WARN/INFO 报告，并写 GitHub Step Summary；有任何 FAIL 则退出码 1。
+"""
+
+import argparse
+import base64
+import json
+import os
+import re
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import uuid
+
+PASS, FAIL, WARN, INFO = "PASS", "FAIL", "WARN", "INFO"
+RESULTS = []
+
+
+def log(msg=""):
+    print(msg, flush=True)
+
+
+def add(level, name, detail=""):
+    RESULTS.append({"level": level, "name": name, "detail": detail})
+    line = f"[{level}] {name}" + (f" — {detail}" if detail else "")
+    log(line)
+
+
+# --------------------------------------------------------------------------- #
+# 串口控制台
+# --------------------------------------------------------------------------- #
+class SerialConsole:
+    def __init__(self, sock_path, log_path):
+        self.sock_path = sock_path
+        self.log_path = log_path
+        self.logf = open(log_path, "ab", buffering=0)
+        self.buf = ""
+        self.sock = None
+        self.eof = False
+
+    def connect(self, timeout=60):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if os.path.exists(self.sock_path):
+                try:
+                    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    s.connect(self.sock_path)
+                    s.setblocking(False)
+                    self.sock = s
+                    return
+                except OSError:
+                    pass
+            time.sleep(0.5)
+        raise RuntimeError("串口 socket 未就绪: " + self.sock_path)
+
+    def _pump(self, wait=0.3):
+        if self.sock is None or self.eof:
+            time.sleep(wait)
+            return
+        r, _, _ = select.select([self.sock], [], [], wait)
+        if not r:
+            return
+        try:
+            data = self.sock.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            self.eof = True
+            return
+        if not data:
+            self.eof = True
+            return
+        self.logf.write(data)
+        self.buf += data.decode("utf-8", "replace")
+
+    def send(self, text):
+        if self.sock is None:
+            raise RuntimeError("串口未连接")
+        self.sock.sendall(text.encode() if isinstance(text, str) else text)
+
+    def clear(self):
+        self.buf = ""
+
+    def tail(self, n=1500):
+        return self.buf[-n:]
+
+    def boot_and_login(self, timeout=1500):
+        """等待进入 root shell，自动应答 askfirst / login / Password 提示。"""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            self._pump(0.5)
+            tail = self.buf[-600:]
+            if "Please press Enter" in tail:
+                log("串口: 检测到 'Please press Enter'，发送回车激活控制台")
+                self.send("\n")
+                time.sleep(1.0)
+                self.buf = ""
+                continue
+            if re.search(r"login:\s*$", tail):
+                log("串口: 检测到 login 提示，发送用户名 root")
+                self.send("root\n")
+                time.sleep(1.0)
+                self.buf = ""
+                continue
+            if re.search(r"[Pp]assword:\s*$", tail):
+                log("串口: 检测到密码提示，发送空密码")
+                self.send("\n")
+                time.sleep(1.0)
+                self.buf = ""
+                continue
+            lines = [l for l in tail.splitlines() if l.strip()]
+            last = lines[-1].rstrip() if lines else ""
+            if re.search(r"root@[^\r\n]*[#$]\s*$", last):
+                log(f"串口: 已进入 shell（{last.strip()!r}），耗时 {time.time() - t0:.0f}s")
+                self.buf = ""
+                return True
+        raise TimeoutError("等待串口登录超时（%ds）" % timeout)
+
+    def run_marked(self, cmd, begin="__SMOKE_BEGIN__", end="__SMOKE_END__", timeout=300):
+        """在控制台执行命令（命令自身需先 echo begin 标记），返回 begin/end 独立行之间的输出。"""
+        self.buf = ""
+        self.send(cmd + "\n")
+        rx_begin = re.compile(r"(?:\A|\n)" + re.escape(begin) + r"\r?(?:\n|\Z)")
+        rx_end = re.compile(r"(?:\A|\n)" + re.escape(end) + r"\r?(?:\n|\Z)")
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            self._pump(0.4)
+            text = self.buf.replace("\r", "")
+            m1 = rx_begin.search(text)
+            if m1:
+                m2 = rx_end.search(text, m1.end())
+                if m2:
+                    return text[m1.end():m2.start()]
+        raise TimeoutError("串口等待标记 %s 超时（%ds）" % (end, timeout))
+
+
+# --------------------------------------------------------------------------- #
+# QEMU
+# --------------------------------------------------------------------------- #
+def has_efi_partition(img):
+    """粗略检测镜像是否 GPT + EFI System Partition。"""
+    try:
+        with open(img, "rb") as f:
+            head = f.read(4096)
+        if head[512:520] != b"EFI PART":
+            return False
+        with open(img, "rb") as f:
+            f.seek(1024)
+            entries = f.read(128 * 16)
+        esp = uuid.UUID("C12A7328-F81F-11D2-BA4B-00A0C93EC93B").bytes_le
+        for i in range(16):
+            e = entries[i * 128:(i + 1) * 128]
+            if e[:16] == esp:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def find_ovmf():
+    for code, var in (
+        ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+        ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        ("/usr/share/ovmf/OVMF_CODE.fd", "/usr/share/ovmf/OVMF_VARS.fd"),
+        ("/usr/share/edk2/x64/OVMF_CODE.fd", "/usr/share/edk2/x64/OVMF_VARS.fd"),
+    ):
+        if os.path.exists(code) and os.path.exists(var):
+            return code, var
+    return None
+
+
+def start_qemu(work, img):
+    sock = os.path.join(work, "serial.sock")
+    if os.path.exists(sock):
+        os.unlink(sock)
+    kvm = os.access("/dev/kvm", os.W_OK)
+    if kvm:
+        accel = ["-accel", "kvm", "-cpu", "host"]
+    else:
+        accel = ["-accel", "tcg,thread=multi", "-cpu", "max"]
+    cmd = [
+        "qemu-system-x86_64",
+        "-name", "openwrt-smoke",
+        "-machine", "pc",
+        "-m", "2048",
+        "-smp", "2",
+        *accel,
+        "-drive", f"file={img},format=raw,if=ide,index=0,media=disk",
+        "-netdev", "user,id=n0,hostfwd=tcp:127.0.0.1:12222-10.0.2.15:22,hostfwd=tcp:127.0.0.1:18080-10.0.2.15:80",
+        "-device", "e1000,netdev=n0",
+        "-serial", f"unix:{sock},server=on,wait=off",
+        "-monitor", "none", "-display", "none", "-vga", "none",
+        "-no-reboot", "-rtc", "base=utc",
+    ]
+    firmware = "SeaBIOS"
+    if has_efi_partition(img):
+        ovmf = find_ovmf()
+        if ovmf:
+            code, var = ovmf
+            vars_copy = os.path.join(work, "OVMF_VARS.fd")
+            shutil.copyfile(var, vars_copy)
+            cmd += [
+                "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
+                "-drive", f"if=pflash,format=raw,file={vars_copy}",
+            ]
+            firmware = f"UEFI(OVMF: {os.path.basename(code)})"
+        else:
+            log("警告: 镜像为 EFI 格式但未找到 OVMF 固件，尝试用 SeaBIOS 引导")
+    log(f"固件模式: {firmware} | 加速: {'KVM' if kvm else 'TCG(软件模拟，较慢)'}")
+    log("QEMU 启动命令: " + " ".join(cmd))
+    err = open(os.path.join(work, "qemu.err"), "wb")
+    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err), sock
+
+
+# --------------------------------------------------------------------------- #
+# SSH
+# --------------------------------------------------------------------------- #
+def ssh_run(key, probe_text, timeout=240):
+    cmd = [
+        "ssh", "-i", key, "-p", "12222",
+        "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+        "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes",
+        "-o", "PreferredAuthentications=publickey",
+        "root@127.0.0.1", "sh -s",
+    ]
+    p = subprocess.run(cmd, input=probe_text.encode(), stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=timeout)
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
+def ssh_wait(key, timeout=180):
+    t0 = time.time()
+    last = ""
+    while time.time() - t0 < timeout:
+        try:
+            rc, out, err = ssh_run(key, "echo __SSH_OK__\n", timeout=25)
+        except subprocess.TimeoutExpired:
+            last = "ssh 超时"
+            time.sleep(3)
+            continue
+        if rc == 0 and "__SSH_OK__" in out:
+            return True
+        last = (err or out).strip()
+        time.sleep(3)
+    log(f"SSH 连接失败（等待 {timeout}s），最后错误: {last[:300]}")
+    return False
+
+
+# --------------------------------------------------------------------------- #
+# 解析工具
+# --------------------------------------------------------------------------- #
+def split_sections(text):
+    secs = {}
+    cur = None
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        m = re.match(r"^###SECTION:([A-Za-z0-9_]+)\s*$", line.strip())
+        if m:
+            cur = m.group(1)
+            secs.setdefault(cur, [])
+        elif cur is not None:
+            secs[cur].append(line)
+    return {k: "\n".join(v).strip() for k, v in secs.items()}
+
+
+def parse_menu_objects(secs):
+    menus, cur_file, buf = {}, None, []
+
+    def flush():
+        nonlocal cur_file, buf
+        if cur_file:
+            try:
+                menus[cur_file] = json.loads("\n".join(buf))
+            except Exception:
+                pass
+        cur_file, buf = None, []
+
+    for line in secs.get("menu_dump", "").splitlines():
+        m = re.match(r"^###FILE:(.+)$", line.strip())
+        if m:
+            flush()
+            cur_file = m.group(1).strip()
+            buf = []
+        elif cur_file is not None:
+            buf.append(line)
+    flush()
+    return menus
+
+
+def collect_view_paths(secs):
+    paths = set()
+    for obj in parse_menu_objects(secs).values():
+        if not isinstance(obj, dict):
+            continue
+        for v in obj.values():
+            act = v.get("action") if isinstance(v, dict) else None
+            if isinstance(act, dict) and act.get("type") == "view" and isinstance(act.get("path"), str):
+                paths.add(act["path"])
+    return sorted(paths)
+
+
+def view_check_cmd(paths):
+    quoted = " ".join("'" + p.replace("'", "") + "'" for p in paths)
+    return (
+        "for p in " + quoted + '; do '
+        'if [ -f "/www/luci-static/resources/view/$p.js" ] || [ -f "/www/luci-static/resources/view/$p" ]; '
+        'then echo "VIEW_OK:$p"; else echo "VIEW_MISSING:$p"; fi; done'
+    )
+
+
+def parse_size(s):
+    m = re.match(r"^([\d.]+)\s*([KMGTP]?)i?B?$", s.strip(), re.I)
+    if not m:
+        return None
+    val = float(m.group(1))
+    mult = {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4, "P": 1024 ** 5}[m.group(2).upper()]
+    return val * mult
+
+
+def fmt_size(n):
+    if n is None:
+        return "?"
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024 or unit == "TiB":
+            return f"{int(n)} B" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024.0
+
+
+def parse_http_code(txt, key):
+    m = re.search(key + r":(\d+)", txt)
+    return int(m.group(1)) if m else None
+
+
+def service_running(svcs, name):
+    ent = svcs.get(name)
+    if not isinstance(ent, dict):
+        return None
+    insts = ent.get("instances") or {}
+    if not isinstance(insts, dict) or not insts:
+        return False
+    return any(isinstance(i, dict) and i.get("running") for i in insts.values())
+
+
+# --------------------------------------------------------------------------- #
+# 判定
+# --------------------------------------------------------------------------- #
+def analyze(sec, args):
+    expect_gib = int(re.sub(r"[^0-9]", "", args.profile) or "1")
+
+    # ---- 系统启动 ----
+    sys_txt = sec.get("sys", "")
+    m = re.search(r"Linux \S+ [^\n]+", sys_txt)
+    if m:
+        md = re.search(r"DISTRIB_DESCRIPTION=['\"]?([^'\"\n]+)", sys_txt)
+        desc = md.group(1) if md else ""
+        add(PASS, "系统启动成功", f"{m.group(0)[:70]} | {desc}".strip(" |"))
+    else:
+        add(FAIL, "系统启动成功", "未获取到 uname 输出")
+
+    # ---- LAN IP ----
+    first = (sec.get("uci_net", "").splitlines() or [""])[0].strip()
+    if first == args.expected_ip:
+        add(PASS, "LAN 管理地址", f"network.lan.ipaddr = {first}")
+    else:
+        add(FAIL, "LAN 管理地址", f"实际 {first!r} ≠ 预期 {args.expected_ip!r}")
+
+    # ---- 磁盘空间 ----
+    total = avail = None
+    for line in sec.get("disk", "").splitlines():
+        tokens = line.split()
+        if len(tokens) < 6:
+            continue
+        if tokens[-1] in ("/", "/overlay"):
+            sz = parse_size(tokens[-5])
+            av = parse_size(tokens[-3])
+            if sz and (total is None or sz > total):
+                total, avail = sz, av
+    if total is None:
+        add(FAIL, "软件包空间（overlay）", "无法解析 df 输出: " + sec.get("disk", "")[:140].replace("\n", " / "))
+    elif total < expect_gib * 0.85 * 1024 ** 3:
+        add(FAIL, "软件包空间（overlay）",
+            f"总容量 {fmt_size(total)} 小于 profile={args.profile} 的预期（应≥{fmt_size(expect_gib * 0.85 * 1024 ** 3)}）")
+    elif avail is not None and avail < 200 * 1024 ** 2:
+        add(FAIL, "软件包空间（overlay）", f"总容量 {fmt_size(total)}，但可用仅 {fmt_size(avail)}")
+    else:
+        add(PASS, "软件包空间（overlay）", f"总容量 {fmt_size(total)}，可用 {fmt_size(avail)}")
+
+    # ---- 监听端口 ----
+    ports = set()
+    for line in sec.get("proctcp", "").splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[3] == "0A" and ":" in parts[1]:
+            try:
+                ports.add(int(parts[1].rsplit(":", 1)[1], 16))
+            except ValueError:
+                pass
+    missing_ports = [p for p in (80, 22) if p not in ports]
+    if missing_ports:
+        add(FAIL, "端口监听", f"未监听端口 {missing_ports}，已监听: {sorted(ports)}")
+    else:
+        add(PASS, "端口监听", "已监听: " + ", ".join(str(p) for p in sorted(ports) if p < 10000))
+
+    # ---- procd 服务 ----
+    svcs = {}
+    svc_txt = sec.get("svc", "")
+    try:
+        svcs = json.loads(svc_txt[svc_txt.index("{"):svc_txt.rindex("}") + 1])
+    except Exception as e:
+        add(FAIL, "服务状态（ubus service list）", f"JSON 解析失败: {e}; 原始输出: {svc_txt[:120]}")
+    if svcs:
+        hard = ["uhttpd", "dropbear", "dnsmasq", "bandix", "lucky", "mosdns", "openbox", "tasks", "homelab-agent"]
+        if args.with_docker == "yes":
+            hard.append("dockerd")
+        ok_running, bad_running, bad_missing = [], [], []
+        for s in hard:
+            st = service_running(svcs, s)
+            if st is True:
+                ok_running.append(s)
+            elif st is False:
+                bad_running.append(s)
+            else:
+                bad_missing.append(s)
+        if bad_running or bad_missing:
+            detail = []
+            if bad_running:
+                detail.append("已注册但未运行: " + ", ".join(bad_running))
+            if bad_missing:
+                detail.append("未注册: " + ", ".join(bad_missing))
+            detail.append("正常运行: " + (", ".join(ok_running) or "无"))
+            add(FAIL, "核心/第三方服务运行状态", "；".join(detail))
+        else:
+            add(PASS, "核心/第三方服务运行状态", "全部运行中: " + ", ".join(ok_running))
+
+        soft = ["openbox-panel", "homelab-guardian", "watchdog", "filebrowser", "ttyd", "rpcd"]
+        soft_ok, soft_bad, soft_missing = [], [], []
+        for s in soft:
+            st = service_running(svcs, s)
+            if st is True:
+                soft_ok.append(s)
+            elif st is None:
+                soft_missing.append(s)
+            else:
+                soft_bad.append(s)
+        if soft_bad or soft_missing:
+            add(WARN, "其余服务运行状态",
+                f"未运行: {', '.join(soft_bad) or '-'}；未注册: {', '.join(soft_missing) or '-'}；正常: {', '.join(soft_ok) or '-'}")
+        else:
+            add(PASS, "其余服务运行状态", "全部运行中: " + ", ".join(soft))
+
+    # ---- 开机自启 ----
+    init_states = {}
+    for line in sec.get("initd", "").splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            init_states[parts[0]] = parts[1]
+    hard_enable = ["bandix", "lucky", "mosdns", "openbox", "tasks", "homelab-agent", "uhttpd", "dropbear", "dnsmasq"]
+    if args.with_docker == "yes":
+        hard_enable.append("dockerd")
+    not_enabled = [s for s in hard_enable if init_states.get(s) != "ENABLED"]
+    if not_enabled:
+        add(FAIL, "开机自启（/etc/init.d/* enabled）",
+            ", ".join(f"{s}={init_states.get(s, '?')}" for s in not_enabled))
+    else:
+        add(PASS, "开机自启（/etc/init.d/* enabled）", f"{len(hard_enable)} 项全部 ENABLED")
+    soft_enable = ["openbox-panel", "homelab-guardian", "istore", "filebrowser", "ttyd", "watchdog"]
+    soft_not = [s for s in soft_enable if init_states.get(s) != "ENABLED"]
+    if soft_not:
+        add(WARN, "其余服务自启", ", ".join(f"{s}={init_states.get(s, '?')}" for s in soft_not))
+    else:
+        add(INFO, "其余服务自启", "全部 ENABLED: " + ", ".join(soft_enable))
+
+    # ---- LuCI Web ----
+    http_txt = sec.get("luci_http", "")
+    code = parse_http_code(http_txt, "HTTP")
+    size_m = re.search(r"SIZE:(\d+)", http_txt)
+    if code in (200, 301, 302, 303, 307, 308) and (not size_m or int(size_m.group(1)) > 100):
+        add(PASS, "LuCI 页面（127.0.0.1/cgi-bin/luci/）", f"HTTP {code}，{size_m.group(1) if size_m else '?'} 字节")
+    else:
+        add(FAIL, "LuCI 页面（127.0.0.1/cgi-bin/luci/）", f"HTTP {code}，响应: {http_txt[:160]!r}")
+
+    code_ip = parse_http_code(sec.get("luci_http_ip", ""), "HTTP")
+    if code_ip in (200, 301, 302, 303, 307, 308):
+        add(PASS, f"LuCI 页面（http://{args.expected_ip}/）", f"HTTP {code_ip}")
+    else:
+        add(FAIL, f"LuCI 页面（http://{args.expected_ip}/）",
+            f"HTTP {code_ip}，输出: {sec.get('luci_http_ip', '')[:160]!r}")
+
+    code_https = parse_http_code(sec.get("luci_https", ""), "HTTPS")
+    if code_https in (200, 301, 302, 303, 307, 308):
+        add(PASS, f"LuCI HTTPS（https://{args.expected_ip}/）", f"HTTPS {code_https}")
+    else:
+        add(WARN, f"LuCI HTTPS（https://{args.expected_ip}/）",
+            f"HTTPS {code_https}，输出: {sec.get('luci_https', '')[:160]!r}")
+
+    ubus_txt = sec.get("luci_ubus_login", "")
+    if "ubus_rpc_session" in ubus_txt:
+        add(PASS, "LuCI 登录接口（ubus session.login，root 空密码）", "已获取会话 token")
+    else:
+        add(WARN, "LuCI 登录接口（ubus session.login，root 空密码）", f"响应: {ubus_txt[:140]!r}")
+
+    # ---- LuCI 菜单与视图 ----
+    menus = parse_menu_objects(sec)
+    # 重新解析一遍同时收集坏 JSON
+    bad_json = []
+    cur_file, buf = None, []
+
+    def _flush():
+        nonlocal cur_file, buf
+        if cur_file:
+            try:
+                json.loads("\n".join(buf))
+            except Exception as e:
+                bad_json.append(f"{os.path.basename(cur_file)}: {e}")
+        cur_file, buf = None, []
+
+    for line in sec.get("menu_dump", "").splitlines():
+        m = re.match(r"^###FILE:(.+)$", line.strip())
+        if m:
+            _flush()
+            cur_file = m.group(1).strip()
+            buf = []
+        elif cur_file is not None:
+            buf.append(line)
+    _flush()
+    if bad_json:
+        add(FAIL, "LuCI 菜单 JSON 有效性", "; ".join(bad_json[:4]) + f"（共 {len(bad_json)} 个）")
+    elif menus:
+        add(PASS, "LuCI 菜单 JSON 有效性", f"{len(menus)} 个菜单文件均可解析")
+    else:
+        add(WARN, "LuCI 菜单 JSON 有效性", "未采集到 menu.d 内容")
+
+    key_menus = [
+        "luci-app-homelab.json", "luci-app-bing-wallpaper.json", "luci-app-obr.json",
+        "luci-app-lucky.json", "luci-app-watchdog.json", "luci-app-bandix.json",
+        "luci-app-mosdns.json", "luci-app-openbox.json",
+    ]
+    have = {os.path.basename(f) for f in menus}
+    miss_menu = [m for m in key_menus if m not in have]
+    if miss_menu:
+        add(FAIL, "第三方 LuCI 应用菜单", "缺少: " + ", ".join(miss_menu))
+    else:
+        add(PASS, "第三方 LuCI 应用菜单", f"{len(key_menus)} 个应用菜单全部存在")
+
+    views_txt = sec.get("views", "")
+    view_missing = re.findall(r"^VIEW_MISSING:(.+)$", views_txt, re.M)
+    key_view_paths = set()
+    for f, obj in menus.items():
+        if os.path.basename(f) in key_menus and isinstance(obj, dict):
+            for v in obj.values():
+                act = v.get("action") if isinstance(v, dict) else None
+                if isinstance(act, dict) and act.get("type") == "view" and isinstance(act.get("path"), str):
+                    key_view_paths.add(act["path"])
+    miss_key = [p for p in view_missing if p in key_view_paths]
+    miss_other = [p for p in view_missing if p not in key_view_paths]
+    if miss_key:
+        add(FAIL, "LuCI 视图文件", "第三方应用缺少视图: " + ", ".join(miss_key))
+    elif view_missing:
+        add(WARN, "LuCI 视图文件", f"非第三方菜单有缺失（共 {len(miss_other)}）: " + ", ".join(miss_other[:6]))
+    elif "VIEW_OK:" in views_txt:
+        add(PASS, "LuCI 视图文件", f"{views_txt.count('VIEW_OK:')} 个视图文件均存在")
+    else:
+        add(WARN, "LuCI 视图文件", "未采集到视图检查结果")
+
+    # ---- 关键可执行文件 ----
+    bins_txt = sec.get("binaries", "")
+    missing_bins = set(re.findall(r"^MISSING:(.+)$", bins_txt, re.M))
+    req_bins = {
+        "containerd": ["/usr/bin/containerd"],
+        "bandix": ["/usr/bin/bandix"],
+        "open-box CLI": ["/usr/bin/open-box"],
+        "openbox-panel": ["/opt/open-box/bin/openbox-panel"],
+        "sing-box": ["/opt/open-box/bin/sing-box"],
+        "mihomo": ["/opt/open-box/bin/mihomo"],
+        "homelab-agent": ["/usr/local/bin/homelab-agent"],
+        "taskd": ["/usr/libexec/taskd"],
+        "iStore 控制器": ["/usr/lib/lua/luci/controller/store.lua"],
+        "mosdns": ["/usr/sbin/mosdns", "/usr/bin/mosdns"],
+    }
+    if args.with_docker == "yes":
+        req_bins["dockerd"] = ["/usr/bin/dockerd"]
+    bin_missing = [k for k, paths in req_bins.items() if all(p in missing_bins for p in paths)]
+    if bin_missing:
+        add(FAIL, "关键程序文件", "缺失: " + ", ".join(bin_missing))
+    else:
+        add(PASS, "关键程序文件", f"{len(req_bins)} 项全部存在")
+
+    # ---- 第三方二进制能否执行 ----
+    ver_txt = sec.get("ver", "")
+    def _line_with(word):
+        for l in ver_txt.splitlines():
+            if word in l.lower():
+                return l.strip()[:90]
+        return word
+    if "mosdns version" in ver_txt.lower():
+        add(PASS, "mosdns 可执行", _line_with("mosdns version"))
+    else:
+        add(FAIL, "mosdns 可执行", f"`mosdns version` 输出异常: {ver_txt[:160]!r}")
+    if "sing-box version" in ver_txt.lower():
+        add(PASS, "sing-box 可执行", _line_with("sing-box version"))
+    else:
+        add(FAIL, "sing-box 可执行", f"`sing-box version` 输出异常: {ver_txt[:160]!r}")
+
+    # ---- Docker ----
+    if args.with_docker != "yes":
+        add(INFO, "Docker", "本次构建未启用 Docker，跳过相关检查")
+    else:
+        dv = sec.get("docker_ver", "")
+        if "Docker version" in dv:
+            add(PASS, "Docker 客户端/服务端二进制", next(l.strip() for l in dv.splitlines() if "Docker version" in l)[:80])
+        else:
+            add(FAIL, "Docker 客户端/服务端二进制", f"输出异常: {dv[:140]!r}")
+        di = sec.get("docker_info", "")
+        if "Server Version" in di:
+            sv = re.search(r"Server Version:\s*(\S+)", di)
+            drv = re.search(r"Storage Driver:\s*(\S+)", di)
+            add(PASS, "Docker 守护进程（docker info）",
+                f"Server {sv.group(1) if sv else '?'} / Storage {drv.group(1) if drv else '?'}")
+        else:
+            add(FAIL, "Docker 守护进程（docker info）", f"无法连接或输出异常: {di[:200]!r}")
+        dr = sec.get("docker_run", "")
+        if "mosdns version" in dr.lower():
+            add(PASS, "Docker 运行容器（import + run，离线）",
+                next(l.strip() for l in dr.splitlines() if "mosdns version" in l.lower())[:90])
+        else:
+            add(FAIL, "Docker 运行容器（import + run，离线）", f"输出异常: {dr[-260:]!r}")
+        dps = sec.get("docker_ps", "")
+        add(INFO, "Docker 容器列表", (dps.splitlines()[1] if len(dps.splitlines()) > 1 else dps or "-")[:120])
+
+    # ---- 日志 ----
+    dmesg_err = sec.get("dmesg_err", "").strip()
+    if dmesg_err:
+        add(FAIL, "内核日志（dmesg）无崩溃/OOM", dmesg_err[:300].replace("\n", " | "))
+    else:
+        add(PASS, "内核日志（dmesg）无崩溃/OOM", "未发现 segfault/Oops/Call Trace/OOM")
+
+    log_err = sec.get("logread_err", "").strip()
+    if log_err:
+        add(FAIL, "系统日志无进程崩溃", log_err[:300].replace("\n", " | "))
+    else:
+        add(PASS, "系统日志无进程崩溃", "未发现 segfault/crash/OOM")
+
+    warns = [l for l in sec.get("logread_warn", "").splitlines() if l.strip()]
+    if warns:
+        add(INFO, "系统日志中的 error/failed 级别提示",
+            f"共 {len(warns)} 条，示例: " + " || ".join(l.strip()[:90] for l in warns[:3]))
+    else:
+        add(INFO, "系统日志中的 error/failed 级别提示", "无")
+
+
+def write_report(work, boot_seconds, args):
+    n_fail = sum(1 for r in RESULTS if r["level"] == FAIL)
+    n_warn = sum(1 for r in RESULTS if r["level"] == WARN)
+    n_pass = sum(1 for r in RESULTS if r["level"] == PASS)
+    verdict = "✅ 全部通过（所有检查项 PASS）" if n_fail == 0 else f"❌ 有 {n_fail} 项失败"
+    order = {FAIL: 0, WARN: 1, PASS: 2, INFO: 3}
+    rows = sorted(RESULTS, key=lambda r: order[r["level"]])
+    icon = {FAIL: "❌ FAIL", WARN: "⚠️ WARN", PASS: "✅ PASS", INFO: "ℹ️ INFO"}
+    lines = [
+        "## QEMU 冒烟测试结果",
+        "",
+        f"- 镜像: `{os.path.basename(args.image)}`",
+        f"- 配置: LAN IP `{args.expected_ip}` / 分区 `{args.profile}` / Docker `{args.with_docker}`",
+        f"- 启动到登录耗时: {boot_seconds:.0f}s" if boot_seconds else "- 启动到登录耗时: -",
+        f"- 结论: **{verdict}**（PASS {n_pass} / WARN {n_warn} / FAIL {n_fail}）",
+        "",
+        "| 结果 | 检查项 | 详情 |",
+        "|---|---|---|",
+    ]
+    for r in rows:
+        detail = r["detail"].replace("|", "\\|").replace("\n", " ")
+        lines.append(f"| {icon[r['level']]} | {r['name']} | {detail} |")
+    md = "\n".join(lines) + "\n"
+    with open(os.path.join(work, "smoke-report.md"), "w", encoding="utf-8") as f:
+        f.write(md)
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step_summary:
+        with open(step_summary, "a", encoding="utf-8") as f:
+            f.write(md + "\n")
+    return n_fail
+
+
+# --------------------------------------------------------------------------- #
+# 串口回退
+# --------------------------------------------------------------------------- #
+def run_probe_via_serial(con, probe_text):
+    b64 = base64.b64encode(probe_text.encode()).decode()
+    chunks = [b64[i:i + 400] for i in range(0, len(b64), 400)]
+    con.buf = ""
+    con.send("rm -f /tmp/smoke_probe.b64 /tmp/smoke_probe.sh; cat > /tmp/smoke_probe.b64 <<'B64EOF'\n")
+    for c in chunks:
+        con.send(c + "\n")
+        time.sleep(0.03)
+    con.send("B64EOF\nbase64 -d /tmp/smoke_probe.b64 > /tmp/smoke_probe.sh; chmod +x /tmp/smoke_probe.sh; echo __PROBE_UPLOADED__\n")
+    t0 = time.time()
+    while time.time() - t0 < 90:
+        con._pump(0.3)
+        if "__PROBE_UPLOADED__" in con.buf:
+            break
+    else:
+        raise TimeoutError("串口上传探测脚本超时")
+    cmd = "echo __SMOKE_BEGIN__; sh /tmp/smoke_probe.sh 2>&1; echo __SMOKE_END__"
+    return con.run_marked(cmd, timeout=300)
+
+
+# --------------------------------------------------------------------------- #
+# 主流程
+# --------------------------------------------------------------------------- #
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--image", required=True)
+    ap.add_argument("--expected-ip", default="192.168.100.1")
+    ap.add_argument("--profile", default="20G")
+    ap.add_argument("--with-docker", default="yes")
+    ap.add_argument("--probe", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "smoke-probe.sh"))
+    ap.add_argument("--serial-log", help="串口日志路径（默认 <work>/serial.log）")
+    ap.add_argument("--analyze-file", help="仅分析已有的探测输出文件（离线调试）")
+    args = ap.parse_args()
+
+    work = os.path.abspath(args.work)
+    os.makedirs(work, exist_ok=True)
+    probe_text = open(args.probe, encoding="utf-8").read()
+    serial_log = args.serial_log or os.path.join(work, "serial.log")
+
+    if args.analyze_file:
+        raw = open(args.analyze_file, encoding="utf-8", errors="replace").read()
+        analyze(split_sections(raw), args)
+        n_fail = write_report(work, 0, args)
+        sys.exit(1 if n_fail else 0)
+
+    qemu = None
+    con = None
+    boot_seconds = 0
+    try:
+        t0 = time.time()
+        qemu, sock = start_qemu(work, os.path.abspath(args.image))
+        con = SerialConsole(sock, serial_log)
+        con.connect(60)
+        con.boot_and_login(720)
+        boot_seconds = time.time() - t0
+
+        # 生成临时密钥并写入镜像
+        key = os.path.join(work, "smoke_id_ed25519")
+        for p in (key, key + ".pub"):
+            if os.path.exists(p):
+                os.unlink(p)
+        subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-f", key], check=True)
+        pub = open(key + ".pub", encoding="utf-8").read().strip()
+
+        setup = (
+            'TARGET=""; '
+            'if [ -d /sys/class/net/br-lan ]; then TARGET=br-lan; fi; '
+            'if [ -z "$TARGET" ]; then for d in /sys/class/net/*; do n=$(basename "$d"); '
+            '[ "$n" = lo ] && continue; [ -e "$d/brport" ] && continue; TARGET="$n"; break; done; fi; '
+            'echo "NET_TARGET=$TARGET"; '
+            'ip link set "$TARGET" up 2>/dev/null; '
+            'ip addr add 10.0.2.15/24 dev "$TARGET" 2>/dev/null; '
+            'ping -c 1 10.0.2.2 >/dev/null 2>&1; '
+            'mkdir -p /etc/dropbear /root/.ssh; '
+            "echo '%s' > /etc/dropbear/authorized_keys; "
+            'cp /etc/dropbear/authorized_keys /root/.ssh/authorized_keys; '
+            'chmod 600 /etc/dropbear/authorized_keys /root/.ssh/authorized_keys; '
+            'echo __SMOKE_NET_READY__'
+        ) % pub
+        try:
+            out = con.run_marked("echo __SMOKE_NET_BEGIN__; " + setup,
+                                 begin="__SMOKE_NET_BEGIN__", end="__SMOKE_NET_READY__", timeout=120)
+            log("串口: 已配置测试网络与 SSH 公钥（" + out.strip().replace("\n", " ")[:120] + "）")
+        except TimeoutError as e:
+            log("串口配置网络时超时: " + str(e)[:200])
+
+        probe_out = ""
+        mode = "ssh"
+        if ssh_wait(key, timeout=180):
+            rc, out, err = ssh_run(key, probe_text, timeout=300)
+            if rc == 0 and "###SECTION:sys" in out:
+                probe_out = out
+            else:
+                log(f"SSH 执行探测脚本失败 rc={rc}: {(err or out)[:300]}")
+            if probe_out:
+                paths = collect_view_paths(split_sections(probe_out))
+                if paths:
+                    rc2, out2, _ = ssh_run(key, view_check_cmd(paths) + "\n", timeout=90)
+                    if rc2 == 0:
+                        probe_out += "\n###SECTION:views\n" + out2
+        if not probe_out:
+            mode = "serial"
+            log("SSH 不可用，回退到串口执行探测脚本")
+            probe_out = run_probe_via_serial(con, probe_text)
+            paths = collect_view_paths(split_sections(probe_out))
+            if paths:
+                cmd = "echo __SMOKE_VIEW_BEGIN__; " + view_check_cmd(paths) + "; echo __SMOKE_END__"
+                vout = con.run_marked(cmd, begin="__SMOKE_VIEW_BEGIN__", end="__SMOKE_END__", timeout=120)
+                probe_out += "\n###SECTION:views\n" + vout
+
+        with open(os.path.join(work, "guest-probe.log"), "w", encoding="utf-8") as f:
+            f.write(probe_out)
+        add(INFO, "测试通道", f"通过 {mode.upper()} 执行探测脚本" + (f"，启动到登录 {boot_seconds:.0f}s" if boot_seconds else ""))
+        analyze(split_sections(probe_out), args)
+    except Exception as e:
+        add(FAIL, "QEMU 冒烟测试执行", f"{type(e).__name__}: {e}")
+        if con is not None:
+            log("---- 串口最后 40 行 ----")
+            log(con.tail(3000))
+        qerr = os.path.join(work, "qemu.err")
+        if os.path.exists(qerr):
+            log("---- qemu stderr ----")
+            log(open(qerr, encoding="utf-8", errors="replace").read()[-1500:])
+    finally:
+        if qemu is not None:
+            qemu.terminate()
+            try:
+                qemu.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                qemu.kill()
+
+    n_fail = write_report(work, boot_seconds, args)
+    sys.exit(1 if n_fail else 0)
+
+
+if __name__ == "__main__":
+    main()
