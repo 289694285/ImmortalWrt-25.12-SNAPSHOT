@@ -44,10 +44,13 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-watchdog luci-i18n-watchdog-zh-cn"
 
 # 新增 Open-Box 透明代理（0.1.526，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP 数据，面板端口 3036）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES open-box"
-# daed 升级到1.28.0
+
+# daed 升级到 1.28.0
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-daed-zh-cn"
+
 # 任务设置 by sirpdboy
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-taskplan luci-i18n-taskplan-zh-cn"
+
 # MosDNS
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-mosdns luci-i18n-mosdns-zh-cn"
 
