@@ -126,29 +126,30 @@ class SerialConsole:
                 return True
         raise TimeoutError("等待串口登录超时（%ds）" % timeout)
 
-    def wait_rcs_done(self, timeout=240):
-        """等待 rcS 基本完成（主机名已设置且 quickstart 已启动）。
+    def wait_rcs_done(self, timeout=180):
+        """等待 rcS 基本完成（内核主机名已设置且 quickstart 已启动）。
 
-        控制台 shell 会比 rcS 提前出现，若此时立刻发送长命令，内核模块加载等启动日志会淹没串口，
-        UART 输入 FIFO 溢出丢字符（run16 中导致公钥行引号未闭合、命令卡在续行提示符）。
+        控制台 shell 会比 rcS 提前出现，若此时立刻发送命令，内核模块加载等启动日志会淹没串口，
+        UART 输入 FIFO 溢出丢字符（run16/run17 中长命令被截断、引号未闭合卡在续行提示符）。
+        注意本固件 busybox 未编译 hostname applet，需读 /proc/sys/kernel/hostname。
         """
         t0 = time.time()
         while time.time() - t0 < timeout:
             self.buf = ""
-            self.send("echo RCW$(hostname)W\n")
+            self.send("echo RCW$(cat /proc/sys/kernel/hostname)W\n")
             t_p = time.time()
             m = None
-            while time.time() - t_p < 4:
+            while time.time() - t_p < 3:
                 self._pump(0.2)
                 m = re.search(r"RCW([A-Za-z0-9._-]*)W\r?\n", self.buf)
-                if m:
+                if m and m.group(1) and m.group(1) not in ("(none)", "unknown"):
                     break
             host = m.group(1) if m else ""
             if m and host and host not in ("(none)", "unknown"):
                 self.buf = ""
                 self.send("echo RCQ$(pidof quickstart >/dev/null 2>&1 && echo 1 || echo 0)Q\n")
                 t_p = time.time()
-                while time.time() - t_p < 5:
+                while time.time() - t_p < 4:
                     self._pump(0.2)
                     if re.search(r"RCQ[01]Q\r?\n", self.buf):
                         break
@@ -160,6 +161,12 @@ class SerialConsole:
         log("串口: 等待 rcS 就绪超时（继续执行，后续可能因启动日志干扰而重试）")
         self.buf = ""
         return False
+
+    def send_lines_slow(self, lines, delay=0.12):
+        """逐行慢速发送，避免 QEMU 串口 UART FIFO 溢出丢字符（长行会被截断/插字符）。"""
+        for ln in lines:
+            self.send(ln + "\n")
+            time.sleep(delay)
 
     def run_marked(self, cmd, begin="__SMOKE_BEGIN__", end="__SMOKE_END__", timeout=300):
         """在控制台执行命令（命令自身需先 echo begin 标记），返回 begin/end 独立行之间的输出。"""
@@ -862,7 +869,7 @@ def main():
         con.connect(60)
         con.boot_and_login(720)
         boot_seconds = time.time() - t0
-        con.wait_rcs_done(240)
+        con.wait_rcs_done(180)
 
         # 生成临时密钥并写入镜像
         key = os.path.join(work, "smoke_id_ed25519")
@@ -872,26 +879,31 @@ def main():
         subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-f", key], check=True)
         pub = open(key + ".pub", encoding="utf-8").read().strip()
 
-        setup = (
-            'TARGET=""; '
-            'if [ -d /sys/class/net/br-lan ]; then TARGET=br-lan; fi; '
-            'if [ -z "$TARGET" ]; then for d in /sys/class/net/*; do n=$(basename "$d"); '
-            '[ "$n" = lo ] && continue; [ -e "$d/brport" ] && continue; TARGET="$n"; break; done; fi; '
-            'echo "NET_TARGET=$TARGET"; '
-            'ip link set "$TARGET" up 2>/dev/null; '
-            'ip addr add 10.0.2.15/24 dev "$TARGET" 2>/dev/null; '
-            'ping -c 1 -W 2 10.0.2.2 >/dev/null 2>&1; '
-            'mkdir -p /etc/dropbear /root/.ssh; '
-            "echo '%s' > /etc/dropbear/authorized_keys; "
-            'cp /etc/dropbear/authorized_keys /root/.ssh/authorized_keys; '
-            'chmod 600 /etc/dropbear/authorized_keys /root/.ssh/authorized_keys; '
-            'echo __SMOKE_NET_READY__'
-        ) % pub
+        # 串口逐行短命令发送（每行 < 90 字符），公钥按 48 字符分片追加，避免 UART FIFO 溢出截断
+        setup_lines = [
+            "echo __SMOKE_NET_BEGIN__",
+            'TARGET=""; [ -d /sys/class/net/br-lan ] && TARGET=br-lan',
+            '[ -n "$TARGET" ] || TARGET=$(ls /sys/class/net | grep -v "^lo$" | head -1)',
+            'echo "NET_TARGET=$TARGET"',
+            'ip link set "$TARGET" up 2>/dev/null',
+            'ip addr add 10.0.2.15/24 dev "$TARGET" 2>/dev/null',
+            "mkdir -p /etc/dropbear /root/.ssh",
+            "rm -f /tmp/ak.txt",
+        ]
+        for i in range(0, len(pub), 48):
+            setup_lines.append("echo '%s' >> /tmp/ak.txt" % pub[i:i + 48])
+        setup_lines += [
+            "cp /tmp/ak.txt /etc/dropbear/authorized_keys",
+            "cp /tmp/ak.txt /root/.ssh/authorized_keys",
+            "chmod 600 /etc/dropbear/authorized_keys /root/.ssh/authorized_keys",
+            "rm -f /tmp/ak.txt",
+            "echo __SMOKE_NET_READY__",
+        ]
         con.buf = ""
-        con.send("echo __SMOKE_NET_BEGIN__; " + setup + "\n")
+        con.send_lines_slow(setup_lines, delay=0.12)
         t_s = time.time()
         get_ready = False
-        while time.time() - t_s < 90:
+        while time.time() - t_s < 60:
             con._pump(0.3)
             if "__SMOKE_NET_READY__" in con.buf:
                 get_ready = True
