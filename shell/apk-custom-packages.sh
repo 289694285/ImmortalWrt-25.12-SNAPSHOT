@@ -14,7 +14,7 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES bash quickfile luci-app-quickfile luci-i18n-qu
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-theme-aurora luci-app-aurora-config luci-i18n-aurora-config-zh-cn"
 # 分区扩容 by sirpdboy 
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-partexp luci-i18n-partexp-zh-cn"
-# 新增 Bandix 流量监控（升级提示：由 0.11 升级到 0.12.12 版本，bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5，前后端必须同版本；使用前关闭硬件流量卸载与 Turbo ACC，升级后在 LuCI 网络→Bandix 设置中启用并选对 LAN 接口）by github timsaya
+# 升级 Bandix 流量监控（由 0.11 升级到 0.12.12 版本，bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5，前后端必须同版本；使用前关闭硬件流量卸载与 Turbo ACC，升级后在 LuCI 网络→Bandix 设置中启用并选对 LAN 接口）by github timsaya
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES curl luci-lib-jsonc jsonfilter bandix luci-app-bandix luci-i18n-bandix-zh-cn"
 # 新增ssrp apk
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES kmod-nft-tproxy kmod-nft-socket xray-core naiveproxy luci-app-ssr-plus luci-i18n-ssr-plus-zh-cn"
