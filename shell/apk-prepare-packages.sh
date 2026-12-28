@@ -176,4 +176,125 @@ download_custom_apk "taskd-1.0.3-r2.apk" \
   "0283c9702d737e75241a8465a3bce32196d35cc4e7e349e1df0c4a90d126144a" "taskd" || exit 1
 
 echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6、新增 Open-Box 0.1.526、iStore 商店升级到 0.2.1-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+
+# 9. 兼容修复：ImageBuilder 内置的 apk-tools 3.0.5 在 mkndx 解析 v2(gzip tar) 格式的 APK 时会段错误(rc=139)，
+#    导致 packages.adb 无法生成、所有第三方包报 "no such package"。
+#    这里把 packages/ 中仍为 v2(gzip) 的 APK 用 apk mkpkg 重新打包为 v3(ADB) 格式。
+APK_BIN="$(command -v apk 2>/dev/null || true)"
+if [ -x /home/build/immortalwrt/staging_dir/host/bin/apk ]; then
+    APK_BIN=/home/build/immortalwrt/staging_dir/host/bin/apk
+fi
+
+convert_apk_v2_to_v3() {
+    src="$1"
+    base="$(basename "$src")"
+    magic="$(head -c 3 "$src" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    case "$magic" in
+        1f8b08) ;;
+        *) return 0 ;;
+    esac
+
+    echo "🔄 检测到 v2(gzip) APK，转换为 v3(ADB): $base"
+    work="$(mktemp -d /tmp/apkconv.XXXXXX)" || return 1
+    mkdir -p "$work/files" "$work/scripts"
+    if ! tar -xzpf "$src" -C "$work/files" 2>/dev/null; then
+        echo "❌ v2 APK 解包失败: $base" >&2
+        rm -rf "$work"
+        return 1
+    fi
+    if [ ! -f "$work/files/.PKGINFO" ]; then
+        echo "❌ v2 APK 缺少 .PKGINFO: $base" >&2
+        rm -rf "$work"
+        return 1
+    fi
+
+    I_NAME=""; I_VERSION=""; I_DESC=""; I_URL=""; I_ARCH=""; I_LICENSE=""; I_ORIGIN=""; I_MAINTAINER=""
+    I_DEPENDS=""; I_PROVIDES=""; I_REPLACES=""; I_INSTALL_IF=""; I_PRIORITY=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in ''|'#'*) continue ;; esac
+        key="${line%%=*}"
+        val="${line#*=}"
+        key="$(printf '%s' "$key" | tr -d '[:space:]')"
+        val="$(printf '%s' "$val" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+        case "$key" in
+            pkgname) I_NAME="$val" ;;
+            pkgver) I_VERSION="$val" ;;
+            pkgdesc) I_DESC="$val" ;;
+            url) I_URL="$val" ;;
+            arch) I_ARCH="$val" ;;
+            license) I_LICENSE="$val" ;;
+            origin) I_ORIGIN="$val" ;;
+            maintainer) I_MAINTAINER="$val" ;;
+            depend) I_DEPENDS="${I_DEPENDS:+$I_DEPENDS }$val" ;;
+            provides) I_PROVIDES="${I_PROVIDES:+$I_PROVIDES }$val" ;;
+            replaces) I_REPLACES="${I_REPLACES:+$I_REPLACES }$val" ;;
+            install_if) I_INSTALL_IF="${I_INSTALL_IF:+$I_INSTALL_IF }$val" ;;
+            provider_priority) I_PRIORITY="$val" ;;
+        esac
+    done < "$work/files/.PKGINFO"
+    rm -f "$work/files/.PKGINFO"
+    rm -f "$work/files/.SIGN."*
+    if [ -z "$I_NAME" ] || [ -z "$I_VERSION" ]; then
+        echo "❌ v2 APK 的 .PKGINFO 缺少 pkgname/pkgver: $base" >&2
+        rm -rf "$work"
+        return 1
+    fi
+
+    # 安装脚本移出文件目录（v2 中为 .<script>，v3 由 mkpkg -s 写入脚本块）
+    for s in pre-install post-install pre-deinstall post-deinstall pre-upgrade post-upgrade trigger; do
+        if [ -f "$work/files/.$s" ]; then
+            mv "$work/files/.$s" "$work/scripts/$s"
+        fi
+    done
+
+    set -- -I "name:$I_NAME" -I "version:$I_VERSION" -I "arch:${I_ARCH:-x86_64}"
+    [ -n "$I_DESC" ] && set -- "$@" -I "description:$I_DESC"
+    [ -n "$I_URL" ] && set -- "$@" -I "url:$I_URL"
+    [ -n "$I_LICENSE" ] && set -- "$@" -I "license:$I_LICENSE"
+    [ -n "$I_ORIGIN" ] && set -- "$@" -I "origin:$I_ORIGIN"
+    [ -n "$I_MAINTAINER" ] && set -- "$@" -I "maintainer:$I_MAINTAINER"
+    [ -n "$I_DEPENDS" ] && set -- "$@" -I "depends:$I_DEPENDS"
+    [ -n "$I_PROVIDES" ] && set -- "$@" -I "provides:$I_PROVIDES"
+    [ -n "$I_REPLACES" ] && set -- "$@" -I "replaces:$I_REPLACES"
+    [ -n "$I_INSTALL_IF" ] && set -- "$@" -I "install-if:$I_INSTALL_IF"
+    [ -n "$I_PRIORITY" ] && set -- "$@" -I "provider-priority:$I_PRIORITY"
+    for s in pre-install post-install pre-deinstall post-deinstall pre-upgrade post-upgrade trigger; do
+        if [ -f "$work/scripts/$s" ]; then
+            set -- "$@" -s "$s:$work/scripts/$s"
+        fi
+    done
+
+    out="$work/out.apk"
+    if ! "$APK_BIN" mkpkg "$@" -F "$work/files" -o "$out"; then
+        echo "❌ v2→v3 转换失败(mkpkg): $base" >&2
+        rm -rf "$work"
+        return 1
+    fi
+    outmagic="$(head -c 4 "$out" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    if [ "$outmagic" != "41444264" ]; then
+        echo "❌ 转换结果不是 v3(ADB) 格式: $base ($outmagic)" >&2
+        rm -rf "$work"
+        return 1
+    fi
+    if ! "$APK_BIN" mkndx --allow-untrusted --output "$work/verify.adb" "$out" >/dev/null 2>&1; then
+        echo "❌ 转换后的包无法被 mkndx 正常索引: $base" >&2
+        rm -rf "$work"
+        return 1
+    fi
+    cp -f "$out" "$src" || { rm -rf "$work"; return 1; }
+    rm -rf "$work"
+    echo "✅ 已转换为 v3(ADB): $base"
+    return 0
+}
+
+if [ -n "$APK_BIN" ] && "$APK_BIN" mkpkg --help 2>&1 | grep -q -- "-F"; then
+    echo "🔧 apk 工具: $APK_BIN ($("$APK_BIN" --version 2>&1 | head -1))"
+    for f in "$TARGET_DIR"/*.apk; do
+        [ -f "$f" ] || continue
+        convert_apk_v2_to_v3 "$f" || exit 1
+    done
+else
+    echo "⚠️ 未找到支持 mkpkg 的 apk 工具，跳过 v2→v3 转换"
+fi
+
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
