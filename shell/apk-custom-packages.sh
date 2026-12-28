@@ -26,6 +26,12 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES bandix luci-app-bandix luci-i18n-bandix-zh-cn"
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES clashoo luci-app-clashoo luci-i18n-clashoo-zh-cn"
 # Lucky Wanji（3.8.1-r1；构建时用工作流下载的 lucky-3.8.1-r1.apk、luci-app-lucky-3.0.0-r31.apk、luci-i18n-lucky-zh-cn-0.261104.04254.apk 替换上游旧版）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-lucky lucky luci-i18n-lucky-zh-cn"
+
+# 自定义 GitHub Release APK（工作流预下载到 custom-apks/，由 shell/apk-prepare-packages.sh 放入 packages/）
+# luci-app-homelab 1.0-r7: https://github.com/289694285/luci-app-homelab/releases/download/1.0-r7/luci-app-homelab-1.0-r7.apk
+# luci-app-bing-wallpaper 2.0-r5: https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk
+# luci-app-obr 1.0-r12: https://github.com/289694285/luci-app-obr/releases/download/1.0-r12/luci-app-obr-1.0-r12.apk
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-homelab luci-app-bing-wallpaper luci-app-obr"
 # daed 升级到1.28.0
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-daed-zh-cn"
 # 任务设置 by sirpdboy
