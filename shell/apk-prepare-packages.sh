@@ -281,11 +281,33 @@ convert_apk_v2_to_v3() {
         rm -rf "$work"
         return 1
     fi
-    cp -f "$out" "$src" || { rm -rf "$work"; return 1; }
+    # 本地仓库索引默认按 "${name}-${version}.apk" 查找包文件，输出文件名必须符合该约定
+    newdst="$TARGET_DIR/${I_NAME}-${I_VERSION}.apk"
+    cp -f "$out" "$newdst" || { rm -rf "$work"; return 1; }
+    if [ "$newdst" != "$src" ]; then
+        rm -f "$src"
+        echo "✏️ 转换后按 apk 索引约定重命名: $base -> $(basename "$newdst")"
+    fi
     rm -rf "$work"
     echo "✅ 已转换为 v3(ADB): $base"
     return 0
 }
+
+# 9a. 文件名修正：本地仓库索引默认按 "${name}-${version}.apk" 查找包文件；
+#     下载源文件名带 _x86_64/_all 后缀或把 "~" 写成 "." 时，apk add 会报
+#     "package mentioned in index not found"，这里统一改为约定文件名。
+rename_apk_for_index() {
+    old="$1"
+    new="$2"
+    if [ -f "$TARGET_DIR/$old" ] && [ "$old" != "$new" ]; then
+        mv -f "$TARGET_DIR/$old" "$TARGET_DIR/$new"
+        echo "✏️ 按 apk 索引约定重命名: $old -> $new"
+    fi
+}
+rename_apk_for_index "bandix-0.12.12-r1_x86_64.apk" "bandix-0.12.12-r1.apk"
+rename_apk_for_index "luci-app-bandix-0.12.12-r5_all.apk" "luci-app-bandix-0.12.12-r5.apk"
+rename_apk_for_index "luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk" "luci-i18n-bandix-zh-cn-26.300.03255~108369b-r5.apk"
+rename_apk_for_index "luci-i18n-watchdog-zh-cn-25.191.07803.ff47685.apk" "luci-i18n-watchdog-zh-cn-25.191.07803~ff47685.apk"
 
 if [ -n "$APK_BIN" ] && "$APK_BIN" mkpkg --help 2>&1 | grep -q -- "-F"; then
     echo "🔧 apk 工具: $APK_BIN ($("$APK_BIN" --version 2>&1 | head -1))"
