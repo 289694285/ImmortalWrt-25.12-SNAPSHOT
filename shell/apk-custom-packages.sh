@@ -14,9 +14,8 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES bash quickfile luci-app-quickfile luci-i18n-qu
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-theme-aurora luci-app-aurora-config luci-i18n-aurora-config-zh-cn"
 # 分区扩容 by sirpdboy 
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-partexp luci-i18n-partexp-zh-cn"
-# 新增 Bandix 流量监控（0.12.12，前后端匹配：bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + 简体中文包，由 shell/apk-prepare-packages.sh 下载并校验 SHA256）by github timsaya
+# 新增 Bandix 流量监控（升级提示：由 0.11 升级到 0.12.12 版本，bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5，前后端必须同版本；使用前关闭硬件流量卸载与 Turbo ACC，升级后在 LuCI 网络→Bandix 设置中启用并选对 LAN 接口；由 shell/apk-prepare-packages.sh 下载并校验 SHA256）by github timsaya
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES curl luci-lib-jsonc jsonfilter bandix luci-app-bandix luci-i18n-bandix-zh-cn"
-# 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；后端 bandix 0.12.12-r1、前端 luci-app-bandix 0.12.12-r5、中文包 luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；前后端必须同版本，使用前请关闭硬件流量卸载与 Turbo ACC，升级后在 LuCI 网络→Bandix 设置中确认启用并选择 LAN 接口
 # 新增ssrp apk
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES kmod-nft-tproxy kmod-nft-socket xray-core naiveproxy luci-app-ssr-plus luci-i18n-ssr-plus-zh-cn"
 # 新增passwall2 apk
@@ -28,14 +27,11 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES curl luci-lib-jsonc jsonfilter bandix luci-app
 # Lucky Wanji（3.8.1-r1；构建时用工作流下载的 lucky-3.8.1-r1.apk、luci-app-lucky-3.0.0-r31.apk、luci-i18n-lucky-zh-cn-0.261104.04254.apk 替换上游旧版）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-lucky lucky luci-i18n-lucky-zh-cn"
 
-# 新增 HomeLab OS 家庭实验室控制台（1.0-r7，含 agent + Web UI + LuCI 入口，首次安装设置管理密码）by github 289694285
-# 来源 https://github.com/289694285/luci-app-homelab/releases/download/1.0-r7/luci-app-homelab-1.0-r7.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256
+# 新增 HomeLab OS 家庭实验室控制台（1.0-r7，含 agent + Web UI + LuCI 入口，首次安装设置管理密码；来源 https://github.com/289694285/luci-app-homelab/releases/download/1.0-r7/luci-app-homelab-1.0-r7.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256）by github 289694285
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-homelab"
-# 新增必应每日壁纸（2.0-r5，主题独立、不依赖第三方插件、DNS 兜底、后台自愈静默应用）by github 289694285
-# 来源 https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256
+# 新增必应每日壁纸（2.0-r5，主题独立、不依赖第三方插件、DNS 兜底、后台自愈静默应用；来源 https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256）by github 289694285
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES busybox luci-base luci-app-bing-wallpaper"
-# 新增 OBR 一键备份与还原（1.0-r12，真实阶段备份进度）by github 289694285
-# 来源 https://github.com/289694285/luci-app-obr/releases/download/1.0-r12/luci-app-obr-1.0-r12.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256
+# 新增 OBR 一键备份与还原（1.0-r12，真实阶段备份进度；来源 https://github.com/289694285/luci-app-obr/releases/download/1.0-r12/luci-app-obr-1.0-r12.apk 由 shell/apk-prepare-packages.sh 下载并校验 SHA256）by github 289694285
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-obr"
 # daed 升级到1.28.0
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-daed-zh-cn"
