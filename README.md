@@ -7,7 +7,8 @@
 
 本仓库的工作流由开源项目 **wukongdaily/AutoBuildImmortalWrt** 的 x86-64 ImageBuilder 构建流程改造而来，并在其基础上做了大幅裁剪与定制：
 
-> 感谢 **wukongdaily** 开源分享  构建工作流，为本仓库的定制与演进提供了基础。
+> 感谢 **wukongdaily** 开源分享 `AutoBuildImmortalWrt` 构建工作流，为本仓库的定制与演进提供了基础。
+
 
 | 组成部分 | 来源 |
 | --- | --- |
