@@ -126,6 +126,41 @@ class SerialConsole:
                 return True
         raise TimeoutError("等待串口登录超时（%ds）" % timeout)
 
+    def wait_rcs_done(self, timeout=240):
+        """等待 rcS 基本完成（主机名已设置且 quickstart 已启动）。
+
+        控制台 shell 会比 rcS 提前出现，若此时立刻发送长命令，内核模块加载等启动日志会淹没串口，
+        UART 输入 FIFO 溢出丢字符（run16 中导致公钥行引号未闭合、命令卡在续行提示符）。
+        """
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            self.buf = ""
+            self.send("echo RCW$(hostname)W\n")
+            t_p = time.time()
+            m = None
+            while time.time() - t_p < 4:
+                self._pump(0.2)
+                m = re.search(r"RCW([A-Za-z0-9._-]*)W\r?\n", self.buf)
+                if m:
+                    break
+            host = m.group(1) if m else ""
+            if m and host and host not in ("(none)", "unknown"):
+                self.buf = ""
+                self.send("echo RCQ$(pidof quickstart >/dev/null 2>&1 && echo 1 || echo 0)Q\n")
+                t_p = time.time()
+                while time.time() - t_p < 5:
+                    self._pump(0.2)
+                    if re.search(r"RCQ[01]Q\r?\n", self.buf):
+                        break
+                if re.search(r"RCQ1Q\r?\n", self.buf):
+                    log(f"串口: rcS 就绪（hostname={host}，quickstart 运行中），耗时 {time.time() - t0:.0f}s")
+                    self.buf = ""
+                    return True
+            time.sleep(1.5)
+        log("串口: 等待 rcS 就绪超时（继续执行，后续可能因启动日志干扰而重试）")
+        self.buf = ""
+        return False
+
     def run_marked(self, cmd, begin="__SMOKE_BEGIN__", end="__SMOKE_END__", timeout=300):
         """在控制台执行命令（命令自身需先 echo begin 标记），返回 begin/end 独立行之间的输出。"""
         self.buf = ""
@@ -827,6 +862,7 @@ def main():
         con.connect(60)
         con.boot_and_login(720)
         boot_seconds = time.time() - t0
+        con.wait_rcs_done(240)
 
         # 生成临时密钥并写入镜像
         key = os.path.join(work, "smoke_id_ed25519")

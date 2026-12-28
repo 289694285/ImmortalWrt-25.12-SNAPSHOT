@@ -216,13 +216,21 @@ else
     echo "未检测到 Docker，跳过防火墙配置。"
 fi
 
-# 本固件 Web 服务由 nginx + uwsgi + quickstart 提供；uhttpd 无监听 socket 会崩溃重启，明确停用
+# 本固件 Web 服务由 nginx + uwsgi + quickstart 提供。
+# uhttpd 的 init 脚本注册了 procd 触发器（reload / acme.renew / interface up 等会直接执行
+# /etc/init.d/uhttpd start|reload），仅 disable（删除 rc.d 链接）无法阻止其开机后被拉起并抢占
+# 80 端口（导致 nginx crash loop），因此把 init 脚本改名彻底禁用，并清理残留实例。
 if [ -x /etc/init.d/uhttpd ]; then
     /etc/init.d/uhttpd stop 2>/dev/null
     /etc/init.d/uhttpd disable 2>/dev/null
-    rm -f /etc/rc.d/S*uhttpd /etc/rc.d/K*uhttpd
-    echo "uhttpd disabled (web served by nginx+uwsgi+quickstart)" >> "$LOGFILE"
 fi
+rm -f /etc/rc.d/S*uhttpd /etc/rc.d/K*uhttpd
+if [ -f /etc/init.d/uhttpd ]; then
+    mv -f /etc/init.d/uhttpd /etc/init.d/uhttpd.disabled
+    echo "uhttpd init script renamed to uhttpd.disabled (web served by nginx+uwsgi+quickstart)" >> "$LOGFILE"
+fi
+ubus call service delete '{"name":"uhttpd"}' >/dev/null 2>&1
+for p in $(pidof uhttpd 2>/dev/null); do kill "$p" 2>/dev/null; done
 
 # 为 Docker 数据目录 /opt/docker 准备独立 ext4 文件系统（overlay 根文件系统上不能再叠 overlay）
 if command -v dockerd >/dev/null 2>&1 && [ -x /etc/init.d/docker-data ]; then
