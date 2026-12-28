@@ -156,5 +156,24 @@ download_custom_apk "open-box-v0.1.526-openwrt-x64.apk" \
   "https://github.com/liandu2024/Open-Box/releases/download/v0.1.526/open-box-v0.1.526-openwrt-x64.apk" \
   "3963ae4b8a7de5218145481d62031a0691d29a02ec8392faaa77c625bc13597e" "open-box" || exit 1
 
-echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6、新增 Open-Box 0.1.526；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+# 8. 升级 iStore 商店到 0.2.1-r1（官方 OpenWrt 25.12 apk 套件：luci-app-store + luci-lib-taskd 1.0.26 + luci-lib-xterm 4.18.0 + taskd 1.0.3-r2）
+ISTORE_APK_BASE="https://istore.istoreos.com/repo-apk/all/store"
+
+download_custom_apk "luci-app-store-0.2.1-r1.apk" \
+  "$ISTORE_APK_BASE/luci-app-store-0.2.1-r1.apk" \
+  "714258ac76abf7cd4100609ff2b596371e2e8f58e6c58e2b75f300260beedf89" "luci-app-store" || exit 1
+
+download_custom_apk "luci-lib-taskd-1.0.26.apk" \
+  "$ISTORE_APK_BASE/luci-lib-taskd-1.0.26.apk" \
+  "ad073b8250b7b4e9b68390e7d48a365cd3baba870085fc4b17158956b335e69d" "luci-lib-taskd" || exit 1
+
+download_custom_apk "luci-lib-xterm-4.18.0.apk" \
+  "$ISTORE_APK_BASE/luci-lib-xterm-4.18.0.apk" \
+  "6e8a0e76ade6b5b0ffef39a18a4e77273847e39e82e903551ba3c5dd9c46f804" "luci-lib-xterm" || exit 1
+
+download_custom_apk "taskd-1.0.3-r2.apk" \
+  "$ISTORE_APK_BASE/taskd-1.0.3-r2.apk" \
+  "0283c9702d737e75241a8465a3bce32196d35cc4e7e349e1df0c4a90d126144a" "taskd" || exit 1
+
+echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6、新增 Open-Box 0.1.526、iStore 商店升级到 0.2.1-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
