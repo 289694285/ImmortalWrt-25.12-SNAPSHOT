@@ -37,9 +37,17 @@ files/etc/uci-defaults/      # 首次启动初始化脚本（99-custom.sh）
 PACKAGES.md                  # 软件包说明
 ```
 
-## 升级提示
+## 升级提示（本次升级到以下版本）
 
-- **Bandix 流量监控 0.11 → 0.12.12**：前后端必须同版本（`bandix 0.12.12-r1` + `luci-app-bandix 0.12.12-r5` + `luci-i18n-bandix-zh-cn`），构建脚本会自动下载校验并清理 `extra-packages` 中的旧版 0.11；使用前请在网络设置中关闭**硬件流量卸载**与 **Turbo ACC**，升级后在 LuCI「网络 → Bandix → 设置」确认已勾选启用并选对 LAN 接口；
+| 软件 | 由 | 升级到 | 具体包版本 |
+| --- | --- | --- | --- |
+| Bandix 流量监控 | 0.11 | **0.12.12** | `bandix 0.12.12-r1`、`luci-app-bandix 0.12.12-r5`、`luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5` |
+| HomeLab OS | — | **1.0-r7** | `luci-app-homelab 1.0-r7` |
+| 必应壁纸 | — | **2.0-r5** | `luci-app-bing-wallpaper 2.0-r5` |
+| OBR 一键备份还原 | — | **1.0-r12** | `luci-app-obr 1.0-r12` |
+| Lucky Wanji | — | **3.8.1-r1** | `lucky 3.8.1-r1`、`luci-app-lucky 3.0.0-r31`、`luci-i18n-lucky-zh-cn 0.261104.04254` |
+
+- **流量监控升级到 0.12.12 版本**（原 0.11）：前后端必须同版本，构建脚本会自动下载校验并清理 `extra-packages` 中的旧版 0.11；使用前请在网络设置中关闭**硬件流量卸载**与 **Turbo ACC**，升级后在 LuCI「网络 → Bandix → 设置」确认已勾选启用并选对 LAN 接口；
 - **内置自建应用**：`luci-app-homelab 1.0-r7`、`luci-app-bing-wallpaper 2.0-r5`、`luci-app-obr 1.0-r12` 已随固件集成，均由 `shell/apk-prepare-packages.sh` 下载并校验 SHA256，升级固件时会自动替换旧版 APK；HomeLab 的管理密码与站点配置保存在 `/overlay/apps/hl-home/`，升级保留配置时不会丢失；
 - **Lucky Wanji 3.8.1-r1**：构建时自动替换第三方仓库中的旧版 Lucky；
 - **刷写新固件前**：建议先在 LuCI「系统 → 备份/升级」导出配置（`luci-app-obr` 也可一键备份）；若从旧版固件平滑升级遇到插件异常，可在升级时选择「不保留配置」重新初始化，再按需恢复配置；
