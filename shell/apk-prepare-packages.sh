@@ -84,5 +84,33 @@ download_custom_apk "luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk" \
   "https://github.com/timsaya/luci-app-bandix/releases/download/v0.12.12-r5/luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk" \
   "0dfe8b87f1f20771d8bced79c65507a86ace837edebcfea5058b78f7b2a2bd84" "luci-i18n-bandix-zh-cn" || exit 1
 
-echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+# 4. 升级 MosDNS 到 v5.3.4-r15（替换第三方仓库 run 中的旧版 v5.3.4-r5）
+MOSDNS_TAR="$CUSTOM_APK_DIR/mosdns-v5.3.4-r15-x86_64-openwrt-25.12.tar.gz"
+MOSDNS_URL="https://github.com/sbwml/luci-app-mosdns/releases/download/v5.3.4-r15/x86_64-openwrt-25.12.tar.gz"
+MOSDNS_SHA="d7147e3e7af7e2c7e849f3f501d06ec5bfbc8630c26267ee609c4b8601626e2c"
+if [ -f "$MOSDNS_TAR" ] && [ "$(sha256sum "$MOSDNS_TAR" | awk '{print $1}')" = "$MOSDNS_SHA" ]; then
+    echo "✅ 已存在且校验通过: $(basename "$MOSDNS_TAR")"
+else
+    echo "⬇️ 下载 MosDNS v5.3.4-r15 ..."
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --connect-timeout 30 -o "$MOSDNS_TAR" "$MOSDNS_URL" || exit 1
+    else
+        wget -qO "$MOSDNS_TAR" "$MOSDNS_URL" || exit 1
+    fi
+    got="$(sha256sum "$MOSDNS_TAR" | awk '{print $1}')"
+    if [ "$got" != "$MOSDNS_SHA" ]; then
+        echo "❌ SHA256 校验失败: MosDNS v5.3.4-r15 (期望 $MOSDNS_SHA, 实际 $got)" >&2
+        exit 1
+    fi
+fi
+MOSDNS_UNPACK="$TEMP_DIR/mosdns-r15"
+mkdir -p "$MOSDNS_UNPACK"
+tar -xzf "$MOSDNS_TAR" -C "$MOSDNS_UNPACK" || exit 1
+for pkg in mosdns luci-app-mosdns luci-i18n-mosdns-zh-cn v2ray-geoip v2ray-geosite geo2txt; do
+    rm -f "$TARGET_DIR/$pkg-"*.apk
+done
+find "$MOSDNS_UNPACK" -type f -name "*.apk" -exec cp -v {} "$TARGET_DIR"/ \;
+echo "⬆️ 升级提示：MosDNS 已升级到 v5.3.4-r15"
+
+echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
