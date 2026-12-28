@@ -23,7 +23,7 @@ find "$BASE_DIR" -mindepth 2 -maxdepth 2 -type f -name "*.apk" ! -path "$TEMP_DI
   -exec echo "👉 Found:" {} \; \
   -exec cp -v {} "$TARGET_DIR"/ \;
 
-# 3. 下载自定义 GitHub Release APK（HomeLab / Bing Wallpaper / OBR）
+# 3. 下载自定义 GitHub Release APK（HomeLab / Bing Wallpaper / OBR / Bandix 0.12.12）
 #    工作流无需额外下载步骤，直接在本脚本内拉取并校验，保证镜像构建可用
 CUSTOM_APK_DIR="/home/build/immortalwrt/custom-apks"
 [ -d "$CUSTOM_APK_DIR" ] || CUSTOM_APK_DIR="$TEMP_DIR/custom-apks"
@@ -33,6 +33,7 @@ download_custom_apk() {
     name="$1"
     url="$2"
     sha="$3"
+    pkg="${4:-${name%-*}}"
     dst="$CUSTOM_APK_DIR/$name"
     if [ -f "$dst" ] && [ "$(sha256sum "$dst" | awk '{print $1}')" = "$sha" ]; then
         echo "✅ 已存在且校验通过: $name"
@@ -49,7 +50,8 @@ download_custom_apk() {
             return 1
         fi
     fi
-    rm -f "$TARGET_DIR/${name%-*}-"*.apk
+    # 清理旧版本，避免 extra-packages 中的旧包与新包同时进入 packages/
+    rm -f "$TARGET_DIR/$pkg-"*.apk "$TARGET_DIR/${pkg}_"*.apk
     cp -v "$dst" "$TARGET_DIR"/
 }
 
@@ -64,5 +66,18 @@ download_custom_apk "luci-app-bing-wallpaper-2.0-r5.apk" \
 download_custom_apk "luci-app-obr-1.0-r12.apk" \
   "https://github.com/289694285/luci-app-obr/releases/download/1.0-r12/luci-app-obr-1.0-r12.apk" \
   "dd4aed683f17d93188afd15c744bbe58ee7db0253e3ffe4ae3e81fd989d17e15" || exit 1
+
+# Bandix 流量监控 0.12.12（前端 v0.12.12-r5 需匹配后端 v0.12.12）
+download_custom_apk "bandix-0.12.12-r1_x86_64.apk" \
+  "https://github.com/timsaya/openwrt-bandix/releases/download/v0.12.12/bandix-0.12.12-r1_x86_64.apk" \
+  "a54eb38388762fdacd93148897bc5e308070ca0837d920b0c138bfe2cce173de" "bandix" || exit 1
+
+download_custom_apk "luci-app-bandix-0.12.12-r5_all.apk" \
+  "https://github.com/timsaya/luci-app-bandix/releases/download/v0.12.12-r5/luci-app-bandix-0.12.12-r5_all.apk" \
+  "c685e2a1a9fba219ff9837efe9fc5f6bdc0f6ec0f694ecd462774d27cce0c2b3" "luci-app-bandix" || exit 1
+
+download_custom_apk "luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk" \
+  "https://github.com/timsaya/luci-app-bandix/releases/download/v0.12.12-r5/luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk" \
+  "0dfe8b87f1f20771d8bced79c65507a86ace837edebcfea5058b78f7b2a2bd84" "luci-i18n-bandix-zh-cn" || exit 1
 
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
