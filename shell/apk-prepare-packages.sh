@@ -151,5 +151,10 @@ download_custom_apk "watchdog-1-r5.apk" \
   "https://github.com/sirpdboy/luci-app-watchdog/releases/download/v1.0.6/watchdog-1-r5.apk" \
   "2394bd852863c975cff366979368ee74d0794c1c16290ae09e536cf74a83287f" || exit 1
 
-echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+# 7. Open-Box 0.1.526（x86_64 OpenWrt 25 apk，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP）
+download_custom_apk "open-box-v0.1.526-openwrt-x64.apk" \
+  "https://github.com/liandu2024/Open-Box/releases/download/v0.1.526/open-box-v0.1.526-openwrt-x64.apk" \
+  "3963ae4b8a7de5218145481d62031a0691d29a02ec8392faaa77c625bc13597e" "open-box" || exit 1
+
+echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r7、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6、新增 Open-Box 0.1.526；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 echo "✅ 所有 .apk 文件已整理至 $TARGET_DIR/"
