@@ -692,21 +692,21 @@ def write_report(work, boot_seconds, args):
 # 串口回退
 # --------------------------------------------------------------------------- #
 def run_probe_via_serial(con, probe_text):
-    b64 = base64.b64encode(probe_text.encode()).decode()
-    chunks = [b64[i:i + 400] for i in range(0, len(b64), 400)]
+    """串口回退：用 heredoc 把探测脚本写入镜像（不依赖 base64 等可选 applet）。"""
     con.buf = ""
-    con.send("rm -f /tmp/smoke_probe.b64 /tmp/smoke_probe.sh; cat > /tmp/smoke_probe.b64 <<'B64EOF'\n")
-    for c in chunks:
-        con.send(c + "\n")
-        time.sleep(0.03)
-    con.send("B64EOF\nbase64 -d /tmp/smoke_probe.b64 > /tmp/smoke_probe.sh; chmod +x /tmp/smoke_probe.sh; echo __PROBE_UPLOADED__\n")
+    con.send("rm -f /tmp/smoke_probe.sh; cat > /tmp/smoke_probe.sh <<'PROBE_EOF'\n")
+    time.sleep(0.2)
+    for line in probe_text.splitlines():
+        con.send(line + "\n")
+        time.sleep(0.02)
+    con.send("PROBE_EOF\n")
+    time.sleep(0.5)
+    con.send("chmod +x /tmp/smoke_probe.sh; echo __PROBE_UPLOADED__\n")
     t0 = time.time()
-    while time.time() - t0 < 90:
+    while time.time() - t0 < 60:
         con._pump(0.3)
         if "__PROBE_UPLOADED__" in con.buf:
             break
-    else:
-        raise TimeoutError("串口上传探测脚本超时")
     cmd = "echo __SMOKE_BEGIN__; sh /tmp/smoke_probe.sh 2>&1; echo __SMOKE_END__"
     return con.run_marked(cmd, timeout=300)
 
