@@ -30,7 +30,8 @@
 
 ```
 .github/workflows/
-  build-x86-64-25.12.x.yml   # 25.12 系列构建（1G~30G，支持 store / Docker / PPPoE）
+  build-x86-64-25.12.x.yml   # 25.12 系列固件构建（1G~30G，支持 store / Docker / PPPoE）
+  build-iso-25.12.x.yml      # 25.12 系列安装器 ISO 构建（基于 img-installer，产物发布到 Release）
 x86-64/
   build25.sh                 # 25.12 构建脚本（含 Lucky Wanji 替换与大分区补丁）
   imm25.config               # ImageBuilder 配置
@@ -117,3 +118,53 @@ PACKAGES.md                  # 软件包说明
 - Lucky Wanji 已内置在固件中（3.8.1-r1），无需手动安装；
 - 如需增减软件包，编辑 `shell/apk-custom-packages.sh` 后重新运行工作流；
 - 首次启动逻辑在 `files/etc/uci-defaults/99-custom.sh`，可按需修改。
+
+## ISO 安装器工作流（Build 25.12.x ISO x86-64）
+
+工作流文件：`.github/workflows/build-iso-25.12.x.yml`
+
+用途：把固件打包成可引导的安装器 ISO（Debian live + wukongdaily/img-installer 安装菜单），适用于虚拟机（PVE / ESXi / VMware / VirtualBox / Hyper-V）与物理机。安装时可在菜单中选择目标硬盘，安装后根分区自动占满整块硬盘（不会浪费空间）。
+
+### 一、触发工作流
+
+1. 打开仓库页面 → **Actions** → 左侧选择 **Build 25.12.x ISO x86-64**。
+2. 点击右侧 **Run workflow**，分支保持 `main`，按下表填写参数后运行：
+
+| 参数 | 说明 | 默认值 / 可选值 |
+| --- | --- | --- |
+| `luci_version` | 使用的 ImageBuilder 版本 | `25.12-SNAPSHOT`（默认）/ `25.12.2` / `25.12.1` / `25.12.0` |
+| `custom_router_ip` | 路由器管理地址（仅多网口设备生效；单网口自动 DHCP） | 默认 `192.168.100.1`，格式 `192.168.x.1` 或 `10.x.x.1` |
+| `profile` | 根分区大小 | 默认 `1G`，可选 `1G` `2G` `3G` `4G` `10G` `20G` `30G`（装 Docker 建议 ≥ `20G`） |
+| `enable_store` | 是否集成 iStore 商店 | 默认关闭（勾选后追加 `luci-app-store`） |
+| `include_docker` | 是否集成 Docker 插件 | 默认 `yes` |
+| `enable_pppoe` | 是否预置 PPPoE 宽带账号 | 默认 `no`；选 `yes` 时必须同时填写下面两项 |
+| `pppoe_account` / `pppoe_password` | PPPoE 账号 / 密码 | `enable_pppoe=yes` 时必填 |
+
+3. 构建包含两个串行 Job：
+   - `build_immortalwrt`：用 ImageBuilder 构建固件（与普通 `Build 25.12.x x86-64` 完全相同的构建流程：Lucky Wanji 3.8.1-r1 替换、大分区补丁、安全组件校验），并把 `squashfs-combined-efi.img.gz` 作为名为 `firmware-img` 的 Artifact 上传；
+   - `build_installer_iso`：下载该固件，克隆 `wukongdaily/img-installer`，自动生成 `custom-installer-x86_64.iso`，并发布到 Release。
+
+### 二、下载产物
+
+- **ISO 镜像**：仓库 **Releases** → 标签 `Custom-Installer-x86_64-ISO` → 下载 `custom-installer-x86_64.iso`（每次运行会更新该 Release 下的同名文件，始终是最新一次成功构建的结果）。
+- 仅需 `.img.gz` 固件时：对应 Actions 运行页面底部 **Artifacts** → `firmware-img`。
+
+### 三、使用 ISO 安装
+
+1. 制作启动盘：用 Rufus / balenaEtcher / Ventoy 把 `custom-installer-x86_64.iso` 写入 U 盘；或在虚拟机中把 ISO 挂到光驱并设为第一启动项（固件需为 UEFI 启动）。
+2. 启动进入 Debian live 桌面后打开终端，执行：
+   ```bash
+   ddd
+   ```
+   调出安装菜单。
+3. 在菜单中选择要写入的目标硬盘（**多硬盘时务必核对容量型号，选错会清空整块硬盘**），按提示确认并等待写入完成。
+4. 写入完成后重启并改为从硬盘启动（拔掉 U 盘或卸载 ISO）。
+5. 首次开机时会自动运行 `/etc/uci-defaults/99-custom.sh` 完成初始化（分区扩容、cgroup 开启、Docker 数据盘创建、Web 服务与防火墙配置等），约 1~3 分钟。
+6. 浏览器访问管理地址：多网口为上面填写的 `custom_router_ip`；单网口为上级路由分配的 DHCP 地址。用户名 `root`，密码为空。
+
+### 四、注意事项
+
+- ISO 仅适用于 **x86-64 UEFI** 平台（产物是 `squashfs-combined-efi.img.gz`）。
+- 每次触发会完整重新构建固件再制作 ISO，TCG/常规构建耗时约 10~20 分钟，请等 `build_installer_iso` 也变绿后再下载。
+- `enable_pppoe=yes` 时必须填账号密码，否则工作流在参数校验步骤直接失败。
+- Release 标签固定为 `Custom-Installer-x86_64-ISO`，只保留最新一次成功的 ISO；需要保留历史版本请自行下载保存。

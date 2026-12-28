@@ -4,19 +4,26 @@
 
 sec() { echo "###SECTION:$1"; }
 
-# 等待关键服务就绪（TCG 模拟下启动较慢，最多等 120 秒）
+# 等待关键服务与 Web 前端就绪（TCG 模拟下启动较慢，最多等 240 秒）
 sec wait
 i=0
-while [ $i -lt 60 ]; do
+while [ $i -lt 120 ]; do
   ok=1
-  for svc in nginx uwsgi quickstart dropbear homelab-agent homelab-guardian; do
+  for svc in nginx uwsgi quickstart dropbear homelab-agent homelab-guardian lucky rpcd; do
     ubus call service list "{\"name\":\"$svc\"}" 2>/dev/null | grep -qE '"running"[[:space:]]*:[[:space:]]*true' || ok=0
   done
+  if [ -x /etc/init.d/dockerd ] && /etc/init.d/dockerd enabled 2>/dev/null; then
+    ubus call service list '{"name":"dockerd"}' 2>/dev/null | grep -qE '"running"[[:space:]]*:[[:space:]]*true' || ok=0
+  fi
+  # Web 前端（nginx+uwsgi）就绪：/cgi-bin/luci/ 必须返回非 000 的 HTTP 状态
+  code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1/cgi-bin/luci/ 2>/dev/null)
+  case "$code" in ""|000) ok=0 ;; esac
   [ "$ok" = "1" ] && break
   sleep 2
   i=$((i+1))
 done
-echo "SETTLE_WAIT_SECONDS=$((i*2))"
+sleep 2
+echo "SETTLE_WAIT_SECONDS=$((i*2 + 2))"
 
 sec sys
 uname -a 2>&1
