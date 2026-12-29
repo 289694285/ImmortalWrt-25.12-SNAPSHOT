@@ -373,59 +373,150 @@ if [ "$NGINX_STACK" = "1" ]; then
     for p in $(pidof uhttpd 2>/dev/null); do kill "$p" 2>/dev/null; done
 fi
 
-# ============ HomeLab OS 首次启动修复 ============
-# 1) luci-app-homelab 把前端 dist 装在 /overlay/apps/hl-home/dist，但 /overlay 是独立挂载分区，
-#    squashfs 里的文件会被挂载点遮住导致 agent 的 -static 目录为空、控制台无法打开；
-#    首次启动时把 squashfs（/rom）里的 dist 复制到已挂载的 /overlay/apps/hl-home/dist。
-# 2) 构建期写入 /overlay 的 auth.json 同样会被遮住；首次启动重新生成管理员密码（默认固定为 password），并按当前
-#    proxySecretHex 重新渲染 nginx locations（避免旧密钥与运行时 auth.json 不一致导致 502/403）。
-# 3) LuCI 入口页的“打开控制台”指向 https://<host>/（会被 nginx 默认站点交给 LuCI），
-#    改为实际可用的 https://<host>/hl。
+# ============ HomeLab OS 启动自愈（/etc/init.d/homelab-bootstrap，每次开机执行） ============
+# luci-app-homelab 把前端 dist、auth.json、site.json 都装在 /overlay/apps/hl-home，
+# 但本固件的 /overlay 是独立 f2fs/ext4 分区，挂载后会遮住 squashfs 里构建期写进去的这些文件：
+#   - dist 缺失      -> 控制台 404
+#   - auth.json 缺失 -> agent 未初始化（无管理员密码）
+#   - site.json 缺失 -> agent 以 fail-closed 默认运行（只信任 127.0.0.1/localhost 与 Tailscale），
+#                       从 192.168.100.1 访问 /api/v1/health 返回 403 JSON，LuCI 卡片显示“异常”
+# 这里生成一个幂等的启动脚本，每次开机在 nginx(S80)/homelab-agent(S95) 启动之前运行，
+# 补齐 dist / auth.json（默认密码 password）/ site.json，并按 auth.json 的 proxySecretHex 重渲 nginx locations。
 if [ -x /usr/local/bin/homelab-agent ] || [ -f /etc/init.d/homelab-agent ]; then
+    cat > /etc/init.d/homelab-bootstrap <<'HL_BOOT_EOF'
+#!/bin/sh /etc/rc.common
+# HomeLab OS boot bootstrap (installed by 99-custom.sh; idempotent, runs before nginx/agent)
+START=19
+STOP=89
+
+hl_log() { echo "$1" >> /tmp/homelab-bootstrap.log; }
+
+start() {
+    [ -x /usr/local/bin/homelab-agent ] || [ -f /etc/init.d/homelab-agent ] || return 0
+    local HL_DATA HL_SITE HL_STAMP HL_SECRET _src _cand _gw _net _host _need_agent _reload_nginx _svc _hl_js
     HL_DATA="/overlay/apps/hl-home"
-    mkdir -p "$HL_DATA"
+    HL_SITE="$HL_DATA/site.json"
+    mkdir -p "$HL_DATA" 2>/dev/null
     chmod 700 "$HL_DATA" 2>/dev/null
+    _need_agent=0
+    _reload_nginx=0
+
+    # 1) 前端 dist
     if [ ! -f "$HL_DATA/dist/index.html" ]; then
-        for _hl_src in /rom/overlay/apps/hl-home/dist /usr/share/homelab-os/dist; do
-            if [ -f "$_hl_src/index.html" ]; then
+        for _src in /rom/overlay/apps/hl-home/dist /usr/share/homelab-os/dist; do
+            if [ -f "$_src/index.html" ]; then
                 mkdir -p "$HL_DATA/dist"
-                cp -a "$_hl_src/." "$HL_DATA/dist/"
-                echo "homelab dist restored: $_hl_src -> $HL_DATA/dist" >> "$LOGFILE"
+                cp -a "$_src/." "$HL_DATA/dist/"
+                hl_log "dist restored: $_src"
                 break
             fi
         done
     fi
-    # 默认密码固定为 password（写入 initial-password.txt，权限 600）。
-    # 首次启动（无 auth.json）或旧固件升级后首次启动（无一次性标记）时重置为该默认密码；
-    # 之后用户在控制台自行修改的密码不会被覆盖。
-    HL_DEFAULT_PASS="password"
-    HL_PASS_STAMP="$HL_DATA/.default-password-applied"
-    if [ -x /usr/local/bin/homelab-agent ] && { [ ! -s "$HL_DATA/auth.json" ] || [ ! -f "$HL_PASS_STAMP" ]; }; then
-        if printf '%s\n' "$HL_DEFAULT_PASS" | /usr/local/bin/homelab-agent --init-auth --out "$HL_DATA/auth.json" >/dev/null 2>&1; then
-            ( umask 077; printf '%s\n' "$HL_DEFAULT_PASS" > "$HL_DATA/initial-password.txt" )
+
+    # 2) auth.json：默认密码固定为 password（首次或旧固件升级后重置一次，之后不再覆盖用户改过的密码）
+    HL_STAMP="$HL_DATA/.default-password-applied"
+    if [ -x /usr/local/bin/homelab-agent ] && { [ ! -s "$HL_DATA/auth.json" ] || [ ! -f "$HL_STAMP" ]; }; then
+        if printf '%s\n' "password" | /usr/local/bin/homelab-agent --init-auth --out "$HL_DATA/auth.json" >/dev/null 2>&1; then
+            ( umask 077; printf '%s\n' "password" > "$HL_DATA/initial-password.txt" )
             chmod 600 "$HL_DATA/initial-password.txt" 2>/dev/null
-            : > "$HL_PASS_STAMP"; chmod 600 "$HL_PASS_STAMP" 2>/dev/null
-            echo "homelab admin password initialized (default: password): $HL_DATA/initial-password.txt" >> "$LOGFILE"
+            : > "$HL_STAMP"; chmod 600 "$HL_STAMP" 2>/dev/null
+            _need_agent=1
+            hl_log "auth.json initialized (default password)"
         else
-            echo "homelab --init-auth failed" >> "$LOGFILE"
+            hl_log "homelab --init-auth failed"
         fi
     fi
-    _hl_secret=$(sed -n 's/.*"proxySecretHex"[[:space:]]*:[[:space:]]*"\([0-9A-Fa-f]*\)".*/\1/p' "$HL_DATA/auth.json" 2>/dev/null | head -n 1)
-    if [ -n "$_hl_secret" ] && [ -f /usr/share/homelab-os/nginx/homelab-console.locations.tpl ] && [ -d /etc/nginx/conf.d ]; then
-        sed "s/__HL_PROXY_SECRET__/$_hl_secret/g" /usr/share/homelab-os/nginx/homelab-console.locations.tpl > /etc/nginx/conf.d/homelab-console.locations.tmp
-        mv -f /etc/nginx/conf.d/homelab-console.locations.tmp /etc/nginx/conf.d/homelab-console.locations
-        chmod 644 /etc/nginx/conf.d/homelab-console.locations
-        echo "homelab nginx locations rendered" >> "$LOGFILE"
-    else
-        echo "homelab nginx locations skipped (secret=$_hl_secret template missing?)" >> "$LOGFILE"
+
+    # 3) site.json（缺失时 agent fail-closed：局域网访问一律 403，控制台显示“异常”）
+    if [ ! -s "$HL_SITE" ]; then
+        _src=""
+        for _cand in /rom/overlay/apps/hl-home/site.json /usr/share/homelab-os/site.json; do
+            if [ -s "$_cand" ]; then _src="$_cand"; break; fi
+        done
+        if [ -n "$_src" ]; then
+            cp -f "$_src" "$HL_SITE"
+            chmod 600 "$HL_SITE" 2>/dev/null
+            _need_agent=1
+            hl_log "site.json restored: $_src"
+        else
+            _gw=$(uci -q get network.lan.ipaddr 2>/dev/null | cut -d/ -f1 | tr -d ' \t')
+            case "$_gw" in
+                ''|*[!0-9.]*) _gw="192.168.100.1" ;;
+            esac
+            [ -n "$_gw" ] || _gw="192.168.100.1"
+            _net=$(printf '%s' "$_gw" | awk -F. 'NF==4 { printf "%s.%s.%s.0/24", $1, $2, $3 }')
+            [ -n "$_net" ] || _net="192.168.100.0/24"
+            _host=$(uci -q get system.@system[0].hostname 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+            [ -n "$_host" ] || _host="ImmortalWrt"
+            cat > "$HL_SITE" <<EOF
+{
+  "hostName": "$_host",
+  "routerLabel": "主路由本机",
+  "gatewayIp": "$_gw",
+  "lanSubnet": "$_net",
+  "rescuePort": 4443,
+  "allowedHosts": ["$_gw", "192.168.100.1", "homelab.lan", "localhost", "$_host"],
+  "speedHosts": [],
+  "privateDomains": ["lan", "local"],
+  "protectedDomains": ["homelab.lan", "homeassistant.local", "localhost", "local"],
+  "probeTargets": {
+    "localUrl": "https://$_gw:8443",
+    "extraTcp": ["127.0.0.1:4180"],
+    "localDns": "127.0.0.1:53",
+    "pingHosts": ["223.5.5.5"],
+    "proxyGroups": ["Github", "国外"]
+  },
+  "speedNodeLabel": "外网测速节点"
+}
+EOF
+            chmod 600 "$HL_SITE" 2>/dev/null
+            _need_agent=1
+            hl_log "site.json generated (gateway=$_gw subnet=$_net)"
+        fi
     fi
+
+    # 4) nginx locations 的 proxySecret 与运行时 auth.json 对齐（仅内容变化时重写并 reload）
+    if [ -f "$HL_DATA/auth.json" ] && [ -f /usr/share/homelab-os/nginx/homelab-console.locations.tpl ] && [ -d /etc/nginx/conf.d ]; then
+        HL_SECRET=$(sed -n 's/.*"proxySecretHex"[[:space:]]*:[[:space:]]*"\([0-9A-Fa-f]*\)".*/\1/p' "$HL_DATA/auth.json" 2>/dev/null | head -n 1)
+        if [ -n "$HL_SECRET" ]; then
+            sed "s/__HL_PROXY_SECRET__/$HL_SECRET/g" /usr/share/homelab-os/nginx/homelab-console.locations.tpl > /etc/nginx/conf.d/.hl-locations.tmp
+            if ! cmp -s /etc/nginx/conf.d/.hl-locations.tmp /etc/nginx/conf.d/homelab-console.locations 2>/dev/null; then
+                mv -f /etc/nginx/conf.d/.hl-locations.tmp /etc/nginx/conf.d/homelab-console.locations
+                chmod 644 /etc/nginx/conf.d/homelab-console.locations
+                _reload_nginx=1
+                hl_log "nginx locations rendered"
+            else
+                rm -f /etc/nginx/conf.d/.hl-locations.tmp
+            fi
+        fi
+    fi
+
+    # 5) LuCI 入口页“打开控制台”链接指向 /hl
     _hl_js="/www/luci-static/resources/view/homelab/console_hl2.js"
     if [ -f "$_hl_js" ]; then
         sed -i "s#var httpsUrl = 'https://' + host + '/';#var httpsUrl = 'https://' + host + '/hl';#" "$_hl_js"
     fi
-    for svc in homelab-cgroup homelab-guardian homelab-agent; do
-        [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc enable 2>/dev/null
+
+    # 6) 启用服务
+    for _svc in homelab-cgroup homelab-guardian homelab-agent; do
+        [ -x "/etc/init.d/$_svc" ] && /etc/init.d/$_svc enable 2>/dev/null
     done
+
+    if [ "$_need_agent" = 1 ] && pidof homelab-agent >/dev/null 2>&1; then
+        /etc/init.d/homelab-agent restart >/dev/null 2>&1
+        hl_log "homelab-agent restarted"
+    fi
+    if [ "$_reload_nginx" = 1 ] && pidof nginx >/dev/null 2>&1; then
+        /etc/init.d/nginx reload >/dev/null 2>&1
+        hl_log "nginx reloaded"
+    fi
+}
+
+boot() { start "$@"; }
+HL_BOOT_EOF
+    chmod 755 /etc/init.d/homelab-bootstrap
+    /etc/init.d/homelab-bootstrap enable 2>/dev/null
+    /etc/init.d/homelab-bootstrap start 2>/dev/null
 fi
 
 # 为 Docker 数据目录 /opt/docker 准备独立 ext4 文件系统（overlay 根文件系统上不能再叠 overlay）
