@@ -166,9 +166,14 @@ jobs:
       run: |
         echo "=== 关键组件版本核对 ==="
         grep -E '^(uhttpd|uhttpd-mod-ubus|dnsmasq-full|odhcpd-ipv6only|dropbear|kernel|lucky|luci-app-lucky|luci-i18n-lucky-zh-cn) ' bin/targets/x86/64/*.manifest || true
-        if ! grep -q '^lucky - 3\.8\.1-r1' bin/targets/x86/64/*.manifest; then
-          echo "::error::Lucky Wanji 版本不是 3.8.1-r1"
-          exit 1
+        if grep -q '^CUSTOM_PACKAGES=.*luci-app-lucky' shell/apk-custom-packages.sh; then
+          if ! grep -q '^lucky - 3\.8\.1-r1' bin/targets/x86/64/*.manifest; then
+            echo "::error::Lucky Wanji 版本不是 3.8.1-r1"
+            exit 1
+          fi
+          echo "Lucky Wanji 3.8.1-r1 校验通过"
+        else
+          echo "Lucky Wanji 未启用（shell/apk-custom-packages.sh 中已注释），跳过 Lucky 版本校验"
         fi
         if grep -q '^uhttpd - 2026.06.16' bin/targets/x86/64/*.manifest; then
           echo "::error::uhttpd 仍为未修复漏洞的旧版本，请检查 ImageBuilder 源"
