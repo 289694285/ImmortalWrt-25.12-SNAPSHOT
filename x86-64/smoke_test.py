@@ -154,14 +154,15 @@ class SerialConsole:
             host = m.group(1) if m else ""
             if m and host and host not in ("(none)", "unknown"):
                 self.buf = ""
-                self.send("echo RCQ$(pidof quickstart >/dev/null 2>&1 && echo 1 || echo 0)Q\n")
+                # 官方 OpenWrt 构建可能未安装 quickstart：此时只要 /etc/init.d/quickstart 不存在也视为 rcS 就绪
+                self.send("echo RCQ$({ pidof quickstart >/dev/null 2>&1 || [ ! -f /etc/init.d/quickstart ]; } && echo 1 || echo 0)Q\n")
                 t_p = time.time()
                 while time.time() - t_p < 4:
                     self._pump(0.2)
                     if re.search(r"RCQ[01]Q\r?\n", self.buf):
                         break
                 if re.search(r"RCQ1Q\r?\n", self.buf):
-                    log(f"串口: rcS 就绪（hostname={host}，quickstart 运行中），耗时 {time.time() - t0:.0f}s")
+                    log(f"串口: rcS 就绪（hostname={host}，启动服务已就绪），耗时 {time.time() - t0:.0f}s")
                     self.buf = ""
                     return True
             time.sleep(1.5)
