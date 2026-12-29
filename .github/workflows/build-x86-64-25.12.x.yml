@@ -9,9 +9,6 @@ on:
         type: choice
         options:
         - 25.12-SNAPSHOT
-        - 25.12.2
-        - 25.12.1
-        - 25.12.0
       custom_router_ip:
         description: "请设置路由器的管理地址(仅对多网口路由器有效) 格式:192.168.x.1 或 10.x.x.1"
         required: true
@@ -132,11 +129,11 @@ jobs:
         grep -q 'conv=notrunc,sparse' x86-64/build25.sh || { echo "::error::build25.sh 缺少大分区补丁"; exit 1; }
         include_docker="${{ github.event.inputs.include_docker }}"
         luci_version="${{ github.event.inputs.luci_version }}"
-        if [ "$luci_version" = "25.12-SNAPSHOT" ]; then
-          IMB_IMAGE="immortalwrt/imagebuilder:x86-64-25.12-SNAPSHOT"
-        else
-          IMB_IMAGE="immortalwrt/imagebuilder:x86-64-openwrt-${luci_version}"
+        if [ "$luci_version" != "25.12-SNAPSHOT" ]; then
+          echo "::error::仅允许 25.12-SNAPSHOT；OpenWrt 25.12.0/25.12.1/25.12.2 存在已知安全漏洞（uhttpd 需 >= 25.12.7）"
+          exit 1
         fi
+        IMB_IMAGE="immortalwrt/imagebuilder:x86-64-25.12-SNAPSHOT"
         echo "Using ImageBuilder: $IMB_IMAGE"
         echo "Building for rootfs_size: $profile"
         docker run --rm -i \
@@ -167,10 +164,23 @@ jobs:
         else
           echo "Lucky Wanji 未启用（shell/apk-custom-packages.sh 中已注释），跳过 Lucky 版本校验"
         fi
-        if grep -q '^uhttpd - 2026.06.16' bin/targets/x86/64/*.manifest; then
-          echo "::error::uhttpd 仍为未修复漏洞的旧版本，请检查 ImageBuilder 源"
+        UHTTPD_VER=$(awk '$1=="uhttpd"{print $3}' bin/targets/x86/64/*.manifest | head -n1)
+        if [ -z "$UHTTPD_VER" ]; then
+          echo "::error::manifest 中未找到 uhttpd"
           exit 1
         fi
+        echo "uhttpd 版本: $UHTTPD_VER"
+        UHTTPD_DATE="${UHTTPD_VER%%~*}"
+        UHTTPD_DATE="${UHTTPD_DATE%%-*}"
+        if [[ "$UHTTPD_DATE" < "2026.11.05" ]]; then
+          echo "::error::uhttpd $UHTTPD_VER 低于修复版本 2026.11.05~93b05e0b（存在远程代码执行漏洞）"
+          exit 1
+        fi
+        if [[ "$UHTTPD_DATE" == "2026.11.05" && "$UHTTPD_VER" != 2026.11.05~93b05e0b* ]]; then
+          echo "::error::uhttpd $UHTTPD_VER 不是修复提交 93b05e0b"
+          exit 1
+        fi
+        echo "uhttpd 版本安全校验通过: $UHTTPD_VER"
     - name: Create info
       run: |
         cat > ${{ github.workspace }}/router-info.md << EOF
