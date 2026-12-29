@@ -732,6 +732,17 @@ def analyze(sec, args):
             add(FAIL, "HomeLab 控制台（/hl 与 /api/v1/health）",
                 f"/hl={hp_code}/{hp_size}，dist={'ok' if m_hdist else 'missing'}，"
                 f"auth={'ok' if m_hauth else 'missing'}，locations={hloc}，health={health[:100]!r}")
+        m_hsite = re.search(r"^HL_SITE:.*site\.json", chl_txt, re.M)
+        m_hb = re.search(r"^HL_BOOTSTRAP:.*homelab-bootstrap", chl_txt, re.M)
+        m_hhost = re.search(r"^HL_HEALTH_LANHOST:(.*)$", chl_txt, re.M)
+        host_health = m_hhost.group(1).strip() if m_hhost else ""
+        if m_hsite and m_hb and re.search(r'"ok"\s*:\s*true', host_health):
+            add(PASS, "HomeLab site.json / 局域网 Host 健康检查（192.168.100.1）",
+                f"site.json 存在，bootstrap 已安装，host=192.168.100.1 health {host_health[:90]}")
+        else:
+            add(FAIL, "HomeLab site.json / 局域网 Host 健康检查（192.168.100.1）",
+                f"site.json={'ok' if m_hsite else 'missing'}，bootstrap={'ok' if m_hb else 'missing'}，"
+                f"host health={host_health[:120]!r}")
         m_hpw = re.search(r"^HL_INITPASS:(.*)$", chl_txt, re.M)
         m_hlogin = re.search(r"^HL_LOGIN:(.*)$", chl_txt, re.M)
         hpw = m_hpw.group(1).strip() if m_hpw else ""
