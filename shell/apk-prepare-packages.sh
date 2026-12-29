@@ -177,42 +177,6 @@ download_custom_apk "taskd-1.0.3-r2.apk" \
 
 echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r8、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6、新增 Open-Box 0.1.526、iStore 商店升级到 0.2.1-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 
-# 9. 定时限速 luci-app-eqosplus 1.3.0（sirpdboy，含中文包；发布包即 apk v3 格式）
-download_custom_apk "luci-app-eqosplus-1.3.0-r20251128.apk" \
-  "https://github.com/sirpdboy/luci-app-eqosplus/releases/download/v1.3.0/luci-app-eqosplus-1.3.0-r20251128.apk" \
-  "a1e7553e334090ac62ea28a04bfeb4af57922c1fe378a0df66a96a48d5c13251" "luci-app-eqosplus" || exit 1
-
-download_custom_apk "luci-i18n-eqosplus-zh-cn-0.apk" \
-  "https://github.com/sirpdboy/luci-app-eqosplus/releases/download/v1.3.0/luci-i18n-eqosplus-zh-cn-0.apk" \
-  "93167eda90806e12bf55ff492a904a2b39747affbcab975966ba759edf2e87f7" "luci-i18n-eqosplus-zh-cn" || exit 1
-
-# 10. 上网时间控制 luci-app-timecontrol 3.2.4（sirpdboy，nftables 版；SNAPSHOT-x86_64.tar.gz 内含应用与中文包）
-TIME_CONTROL_TAR="$CUSTOM_APK_DIR/SNAPSHOT-x86_64-timecontrol-v3.2.4.tar.gz"
-TIME_CONTROL_URL="https://github.com/sirpdboy/luci-app-timecontrol/releases/download/v3.2.4/SNAPSHOT-x86_64.tar.gz"
-TIME_CONTROL_SHA="1bb0ca172e994c22681fd22514435f553e6635b06a05159640ce4128b4841b22"
-if [ -f "$TIME_CONTROL_TAR" ] && [ "$(sha256sum "$TIME_CONTROL_TAR" | awk '{print $1}')" = "$TIME_CONTROL_SHA" ]; then
-    echo "✅ 已存在且校验通过: $(basename "$TIME_CONTROL_TAR")"
-else
-    echo "⬇️ 下载 timecontrol v3.2.4 (SNAPSHOT x86_64) ..."
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 3 --connect-timeout 30 -o "$TIME_CONTROL_TAR" "$TIME_CONTROL_URL" || exit 1
-    else
-        wget -qO "$TIME_CONTROL_TAR" "$TIME_CONTROL_URL" || exit 1
-    fi
-    got="$(sha256sum "$TIME_CONTROL_TAR" | awk '{print $1}')"
-    if [ "$got" != "$TIME_CONTROL_SHA" ]; then
-        echo "❌ SHA256 校验失败: timecontrol v3.2.4 (期望 $TIME_CONTROL_SHA, 实际 $got)" >&2
-        exit 1
-    fi
-fi
-TIME_CONTROL_UNPACK="$TEMP_DIR/timecontrol"
-rm -rf "$TIME_CONTROL_UNPACK"
-mkdir -p "$TIME_CONTROL_UNPACK"
-tar -xzf "$TIME_CONTROL_TAR" -C "$TIME_CONTROL_UNPACK" || exit 1
-rm -f "$TARGET_DIR/luci-app-timecontrol-"*.apk "$TARGET_DIR/luci-i18n-timecontrol-zh-cn-"*.apk
-find "$TIME_CONTROL_UNPACK" -type f -name "*.apk" -exec cp -v {} "$TARGET_DIR"/ \;
-echo "⬆️ 新增 timecontrol 3.2.4（nftables 上网时间控制）与 eqosplus 1.3.0（定时限速）"
-
 # 11. 兼容修复：ImageBuilder 内置的 apk-tools 3.0.5 在 mkndx 解析 v2(gzip tar) 格式的 APK 时会段错误(rc=139)，
 #    导致 packages.adb 无法生成、所有第三方包报 "no such package"。
 #    这里把 packages/ 中仍为 v2(gzip) 的 APK 用 apk mkpkg 重新打包为 v3(ADB) 格式。
