@@ -219,6 +219,10 @@ elif [ -x /bin/busybox ]; then
 fi
 if [ -e /lib/ld-musl-x86_64.so.1 ]; then cp -L /lib/ld-musl-x86_64.so.1 /tmp/smoke_dk/lib/ 2>&1; fi
 if [ -e /lib/libc.so ]; then cp -L /lib/libc.so /tmp/smoke_dk/lib/ 2>&1; fi
+# 固件 busybox 为动态链接，依赖 libgcc_s.so.1（最小构建中同样需要随 rootfs 带入）
+for _lg in /lib/libgcc_s.so.1 /usr/lib/libgcc_s.so.1 /lib/libgcc_s.so; do
+  if [ -e "$_lg" ]; then cp -L "$_lg" /tmp/smoke_dk/lib/ 2>&1; fi
+done
 tar -C /tmp/smoke_dk -cf /tmp/smoke_dk.tar . 2>&1
 docker import /tmp/smoke_dk.tar smoketest/probe:local 2>&1
 if [ "$RUN_KIND" = "mosdns" ]; then
