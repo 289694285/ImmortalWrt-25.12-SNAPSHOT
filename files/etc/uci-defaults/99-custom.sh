@@ -134,14 +134,27 @@ if [ -f /etc/config/ttyd ]; then
     uci -q delete ttyd.@ttyd[0].interface
     if [ ! -s /etc/ttyd.crt ] || [ ! -s /etc/ttyd.key ]; then
         if [ -x /usr/sbin/px5g ]; then
-            TTYD_SAN="DNS:ImmortalWrt,DNS:localhost,IP:127.0.0.1"
+            _ttyd_host=$(uci -q get system.@system[0].hostname)
+            [ -n "$_ttyd_host" ] || _ttyd_host="OpenWrt"
             _ttyd_ip=$(uci -q get network.lan.ipaddr)
-            [ -n "$_ttyd_ip" ] && TTYD_SAN="$TTYD_SAN,IP:$_ttyd_ip"
+            # 先按 OpenSSL 风格（逗号分隔的多 SAN 列表）生成：ImmortalWrt 的 px5g-openssl 支持该写法；
+            # 官方 OpenWrt 用 px5g-mbedtls，要求每个 -addext 只写一个 subjectAltName 条目，失败后重试逐条写入。
             /usr/sbin/px5g selfsigned -days 3650 -newkey rsa:2048 \
                 -keyout /etc/ttyd.key -out /etc/ttyd.crt \
-                -subj /CN=ImmortalWrt \
+                -subj "/CN=$_ttyd_host" \
                 -addext extendedKeyUsage=serverAuth \
-                -addext "subjectAltName=$TTYD_SAN" >>"$LOGFILE" 2>&1
+                -addext "subjectAltName=DNS:$_ttyd_host,DNS:localhost,IP:127.0.0.1${_ttyd_ip:+,IP:$_ttyd_ip}" >>"$LOGFILE" 2>&1
+            if [ ! -s /etc/ttyd.crt ] || [ ! -s /etc/ttyd.key ]; then
+                rm -f /etc/ttyd.crt /etc/ttyd.key
+                set -- -addext extendedKeyUsage=serverAuth \
+                    -addext "subjectAltName=DNS:$_ttyd_host" \
+                    -addext "subjectAltName=DNS:localhost" \
+                    -addext "subjectAltName=IP:127.0.0.1"
+                [ -n "$_ttyd_ip" ] && set -- "$@" -addext "subjectAltName=IP:$_ttyd_ip"
+                /usr/sbin/px5g selfsigned -days 3650 -newkey rsa:2048 \
+                    -keyout /etc/ttyd.key -out /etc/ttyd.crt \
+                    -subj "/CN=$_ttyd_host" "$@" >>"$LOGFILE" 2>&1
+            fi
         fi
     fi
     if [ -s /etc/ttyd.crt ] && [ -s /etc/ttyd.key ]; then

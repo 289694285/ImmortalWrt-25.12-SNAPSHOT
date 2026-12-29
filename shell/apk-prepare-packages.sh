@@ -217,9 +217,14 @@ echo "⬆️ 新增 timecontrol 3.2.4（nftables 上网时间控制）与 eqospl
 #    导致 packages.adb 无法生成、所有第三方包报 "no such package"。
 #    这里把 packages/ 中仍为 v2(gzip) 的 APK 用 apk mkpkg 重新打包为 v3(ADB) 格式。
 APK_BIN="$(command -v apk 2>/dev/null || true)"
-if [ -x /home/build/immortalwrt/staging_dir/host/bin/apk ]; then
-    APK_BIN=/home/build/immortalwrt/staging_dir/host/bin/apk
-fi
+if [ ! -x "$APK_BIN" ]; then APK_BIN=""; fi
+# 兼容两套 ImageBuilder：ImmortalWrt（/home/build/immortalwrt）与官方 OpenWrt（/builder）
+for _apk in /builder/staging_dir/host/bin/apk /home/build/immortalwrt/staging_dir/host/bin/apk ./staging_dir/host/bin/apk; do
+    if [ -x "$_apk" ]; then
+        APK_BIN="$_apk"
+        break
+    fi
+done
 
 convert_apk_v2_to_v3() {
     src="$1"

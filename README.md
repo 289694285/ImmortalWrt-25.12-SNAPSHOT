@@ -1,7 +1,7 @@
 # ImmortalWrt 25.12-SNAPSHOT（独立仓库）
 
 > 本仓库为独立维护的构建仓库，已与任何上游 fork 完全切断，不跟随上游同步。
-> 默认使用 `25.12-SNAPSHOT`（ImageBuilder: `immortalwrt/imagebuilder:x86-64-25.12-SNAPSHOT`），构建后自动校验 uhttpd 等关键组件是否包含安全修复。
+> 默认使用 ImmortalWrt `25.12-SNAPSHOT`（ImageBuilder: `immortalwrt/imagebuilder:x86-64-25.12-SNAPSHOT`）；另提供基于官方 OpenWrt `25.12.7`（ImageBuilder: `openwrt/imagebuilder:x86-64-25.12.7`）的构建工作流，两套流程都会在构建后自动校验 uhttpd 等关键组件是否包含安全修复。
 
 ## 工作流来源
 
@@ -32,14 +32,16 @@
 
 ```
 .github/workflows/
-  build-x86-64-25.12.x.yml   # 25.12 系列固件构建（1G~30G，支持 store / Docker / PPPoE）
-  build-iso-25.12.x.yml      # 25.12 系列安装器 ISO 构建（基于 img-installer，产物发布到 Release）
+  build-x86-64-25.12.x.yml         # ImmortalWrt 25.12 系列固件构建（1G~30G，支持 store / Docker / PPPoE）
+  build-iso-25.12.x.yml            # ImmortalWrt 25.12 系列安装器 ISO 构建（基于 img-installer，产物发布到 Release）
+  build-x86-64-openwrt-25.12.7.yml # 官方 OpenWrt 25.12.7 固件构建（同一套脚本与插件，独立 Release）
 x86-64/
-  build25.sh                 # 25.12 构建脚本（含 Lucky Wanji 替换与大分区补丁）
-  imm25.config               # ImageBuilder 配置
-shell/                       # 软件包列表与第三方仓库准备脚本
-files/etc/uci-defaults/      # 首次启动初始化脚本（99-custom.sh）
-PACKAGES.md                  # 软件包说明
+  build25.sh                       # ImmortalWrt 25.12 构建脚本（含 Lucky Wanji 替换与大分区补丁）
+  build-openwrt25.sh               # 官方 OpenWrt 25.12.7 构建脚本（/builder 路径适配、uhttpd 证书改用 px5g-mbedtls）
+  imm25.config                     # ImageBuilder 配置
+shell/                             # 软件包列表与第三方仓库准备脚本
+files/etc/uci-defaults/            # 首次启动初始化脚本（99-custom.sh）
+PACKAGES.md                        # 软件包说明
 ```
 
 ## 升级提示（本次升级到以下版本）
@@ -84,7 +86,7 @@ PACKAGES.md                  # 软件包说明
 
 | 参数 | 说明 | 可选值 / 默认 |
 | --- | --- | --- |
-| `luci_version` | LuCI / 源码版本 | `25.12-SNAPSHOT`（默认）、`25.12.2`、`25.12.1`、`25.12.0` |
+| `luci_version` | LuCI / 源码版本（25.12.0/1/2 含 uhttpd 漏洞已移除） | `25.12-SNAPSHOT`（默认） |
 | `custom_router_ip` | 路由器管理地址（仅多网口有效） | 默认 `192.168.100.1` |
 | `profile` | 软件包空间大小 | `1G`（默认）、`2G`、`3G`、`4G`、`10G`、`20G`、`30G` |
 | `enable_store` | 是否集成 store 商店（追加 `luci-app-store`） | `false`（默认）/ `true` |
@@ -115,7 +117,16 @@ PACKAGES.md                  # 软件包说明
 4. 浏览器访问管理地址，用户名 `root`，密码为空；
 5. 若参数选择了 `enable_pppoe=yes`，首次启动会自动完成拨号配置。
 
-### 7. 升级 Lucky Wanji / 调整软件包
+### 7. 官方 OpenWrt 25.12.7 工作流（可选）
+
+仓库内另有 **Build OpenWrt 25.12.7 x86-64** 工作流（`.github/workflows/build-x86-64-openwrt-25.12.7.yml`），使用官方镜像 `openwrt/imagebuilder:x86-64-25.12.7`，复用同一套 `files/`（含 `99-custom.sh` 首次启动初始化）、`shell/apk-custom-packages.sh` 插件列表与 QEMU 冒烟测试脚本。
+
+- 参数与 **Build 25.12.x x86-64** 相同（无 `luci_version`，固定为 `25.12.7`）：`custom_router_ip`、`profile`（1G~30G）、`enable_store`、`include_docker`、`enable_pppoe` 等；
+- 产物发布到独立 Release 标签 **`Autobuild-openwrt-25.12.7-x86-64`**，文件名形如 `openwrt-25.12.7-x86-64-generic-squashfs-combined-efi-runN-20G.img.gz`，不会覆盖 ImmortalWrt 的 `Autobuild-x86-64`；
+- 与 ImmortalWrt 版本的差异：官方 OpenWrt 源没有 `luci-i18n-diskman-zh-cn`，构建脚本不安装它；HTTPS 自签证书使用官方默认的 `px5g-mbedtls` + `libustream-mbedtls`（`99-custom.sh` 已兼容 `px5g-mbedtls` 逐条写入 SAN 的参数格式）；
+- 同样会校验 manifest 中 `uhttpd` ≥ `2026.11.05~93b05e0b`，并自动执行 QEMU 启动 + 冒烟探测（报告在 Actions 的 `smoke-test-openwrt-25.12.7-runN` artifact 中）。
+
+### 8. 升级 Lucky Wanji / 调整软件包
 
 - Lucky Wanji 已内置在固件中（3.8.1-r1），无需手动安装；
 - 如需增减软件包，编辑 `shell/apk-custom-packages.sh` 后重新运行工作流；
