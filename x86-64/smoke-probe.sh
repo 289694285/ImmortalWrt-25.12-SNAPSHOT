@@ -161,6 +161,9 @@ if [ -f /etc/init.d/homelab-agent ]; then
   echo "HL_PAGE:$(curl -s -m 8 -o /tmp/smoke_hl.html -w '%{http_code} %{size_download}' --cacert /etc/ssl/certs/lan-selfsigned.crt https://127.0.0.1/hl 2>&1)"
   echo "HL_PAGE_TITLE:$(grep -o '<title>[^<]*</title>' /tmp/smoke_hl.html 2>/dev/null | head -n 1)"
   echo "HL_HEALTH:$(curl -s -m 8 --cacert /etc/ssl/certs/lan-selfsigned.crt https://127.0.0.1/api/v1/health 2>&1 | head -c 300)"
+  echo "HL_SITE:$(ls -l /overlay/apps/hl-home/site.json 2>&1 | head -c 240)"
+  echo "HL_BOOTSTRAP:$(ls -l /etc/init.d/homelab-bootstrap 2>&1 | head -c 200)"
+  echo "HL_HEALTH_LANHOST:$(curl -s -m 8 --cacert /etc/ssl/certs/lan-selfsigned.crt --resolve 192.168.100.1:443:127.0.0.1 https://192.168.100.1/api/v1/health 2>&1 | head -c 300)"
   echo "HL_INITPASS:$(head -n 1 /overlay/apps/hl-home/initial-password.txt 2>&1)"
   echo "HL_LOGIN:$(curl -s -m 10 --cacert /etc/ssl/certs/lan-selfsigned.crt -H 'Content-Type: application/json' -H 'Origin: https://127.0.0.1' -H 'Referer: https://127.0.0.1/hl' -d '{"password":"password"}' https://127.0.0.1/api/v1/auth/login 2>&1 | head -c 300)"
 else
