@@ -140,6 +140,30 @@ echo
 echo "TTYD_HTTPS:$(curl -sk -m 8 -o /tmp/smoke_ttyd.html -w '%{http_code} %{size_download}' https://127.0.0.1:7681/ 2>&1)"
 head -c 100 /tmp/smoke_ttyd.html 2>&1
 echo
+if [ -n "$LANIP" ]; then
+  echo "TTYD_HTTPS_LAN:$(curl -sk -m 8 -o /dev/null -w '%{http_code} %{size_download}' "https://$LANIP:7681/" 2>&1)"
+fi
+
+sec cert_hl
+echo "LAN_CERT:$(ls -l /etc/ssl/certs/lan-selfsigned.crt 2>&1)"
+# 严格校验证书（不使用 -k）：验证证书含 127.0.0.1 IP SAN 且被当作可信根
+echo "STRICT_LUCI:$(curl -s -m 8 -o /dev/null -w '%{http_code}' --cacert /etc/ssl/certs/lan-selfsigned.crt https://127.0.0.1/cgi-bin/luci/ 2>&1)"
+echo "STRICT_TTYD:$(curl -s -m 8 -o /dev/null -w '%{http_code}' --cacert /etc/ssl/certs/lan-selfsigned.crt https://127.0.0.1:7681/ 2>&1)"
+if [ -n "$LANIP" ]; then
+  echo "STRICT_LANIP:$(curl -s -m 8 -o /dev/null -w '%{http_code}' --cacert /etc/ssl/certs/lan-selfsigned.crt "https://$LANIP/cgi-bin/luci/" 2>&1)"
+fi
+if [ -f /etc/init.d/homelab-agent ]; then
+  echo "HL_HOMELAB:yes"
+  echo "HL_DIST:$(ls -l /overlay/apps/hl-home/dist/index.html 2>&1)"
+  echo "HL_AUTH:$(ls -l /overlay/apps/hl-home/auth.json 2>&1)"
+  echo "HL_LOCATIONS:$(grep -c 'proxy_pass http://127.0.0.1:4180' /etc/nginx/conf.d/homelab-console.locations 2>&1)"
+  echo "HL_CERTPATH:$(grep -o 'var httpsUrl = [^;]*' /www/luci-static/resources/view/homelab/console_hl2.js 2>&1 | head -n 1)"
+  echo "HL_PAGE:$(curl -s -m 8 -o /tmp/smoke_hl.html -w '%{http_code} %{size_download}' --cacert /etc/ssl/certs/lan-selfsigned.crt https://127.0.0.1/hl 2>&1)"
+  echo "HL_PAGE_TITLE:$(grep -o '<title>[^<]*</title>' /tmp/smoke_hl.html 2>/dev/null | head -n 1)"
+  echo "HL_HEALTH:$(curl -s -m 8 --cacert /etc/ssl/certs/lan-selfsigned.crt https://127.0.0.1/api/v1/health 2>&1 | head -c 300)"
+else
+  echo "HL_HOMELAB:no"
+fi
 
 sec luci_ubus_login
 curl -sk -m 10 -H 'Content-Type: application/json' \
