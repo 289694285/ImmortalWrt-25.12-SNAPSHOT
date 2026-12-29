@@ -377,7 +377,7 @@ fi
 # 1) luci-app-homelab 把前端 dist 装在 /overlay/apps/hl-home/dist，但 /overlay 是独立挂载分区，
 #    squashfs 里的文件会被挂载点遮住导致 agent 的 -static 目录为空、控制台无法打开；
 #    首次启动时把 squashfs（/rom）里的 dist 复制到已挂载的 /overlay/apps/hl-home/dist。
-# 2) 构建期写入 /overlay 的 auth.json 同样会被遮住；首次启动重新生成管理员密码，并按当前
+# 2) 构建期写入 /overlay 的 auth.json 同样会被遮住；首次启动重新生成管理员密码（默认固定为 password），并按当前
 #    proxySecretHex 重新渲染 nginx locations（避免旧密钥与运行时 auth.json 不一致导致 502/403）。
 # 3) LuCI 入口页的“打开控制台”指向 https://<host>/（会被 nginx 默认站点交给 LuCI），
 #    改为实际可用的 https://<host>/hl。
@@ -395,12 +395,17 @@ if [ -x /usr/local/bin/homelab-agent ] || [ -f /etc/init.d/homelab-agent ]; then
             fi
         done
     fi
-    if [ -x /usr/local/bin/homelab-agent ] && [ ! -s "$HL_DATA/auth.json" ]; then
-        _hl_pass=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 16)
-        if [ -n "$_hl_pass" ] && printf '%s\n' "$_hl_pass" | /usr/local/bin/homelab-agent --init-auth --out "$HL_DATA/auth.json" >/dev/null 2>&1; then
-            ( umask 077; printf '%s\n' "$_hl_pass" > "$HL_DATA/initial-password.txt" )
+    # 默认密码固定为 password（写入 initial-password.txt，权限 600）。
+    # 首次启动（无 auth.json）或旧固件升级后首次启动（无一次性标记）时重置为该默认密码；
+    # 之后用户在控制台自行修改的密码不会被覆盖。
+    HL_DEFAULT_PASS="password"
+    HL_PASS_STAMP="$HL_DATA/.default-password-applied"
+    if [ -x /usr/local/bin/homelab-agent ] && { [ ! -s "$HL_DATA/auth.json" ] || [ ! -f "$HL_PASS_STAMP" ]; }; then
+        if printf '%s\n' "$HL_DEFAULT_PASS" | /usr/local/bin/homelab-agent --init-auth --out "$HL_DATA/auth.json" >/dev/null 2>&1; then
+            ( umask 077; printf '%s\n' "$HL_DEFAULT_PASS" > "$HL_DATA/initial-password.txt" )
             chmod 600 "$HL_DATA/initial-password.txt" 2>/dev/null
-            echo "homelab admin password generated: $HL_DATA/initial-password.txt" >> "$LOGFILE"
+            : > "$HL_PASS_STAMP"; chmod 600 "$HL_PASS_STAMP" 2>/dev/null
+            echo "homelab admin password initialized (default: password): $HL_DATA/initial-password.txt" >> "$LOGFILE"
         else
             echo "homelab --init-auth failed" >> "$LOGFILE"
         fi
