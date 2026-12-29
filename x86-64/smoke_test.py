@@ -83,10 +83,17 @@ class SerialConsole:
         self.logf.write(data)
         self.buf += data.decode("utf-8", "replace")
 
-    def send(self, text):
+    def send(self, text, pace=True):
+        """发送串口数据；逐小片限速发送，避免 QEMU 16550 RX FIFO 溢出丢字符。"""
         if self.sock is None:
             raise RuntimeError("串口未连接")
-        self.sock.sendall(text.encode() if isinstance(text, str) else text)
+        data = text.encode() if isinstance(text, str) else text
+        if not pace or len(data) <= 4:
+            self.sock.sendall(data)
+            return
+        for i in range(0, len(data), 4):
+            self.sock.sendall(data[i:i + 4])
+            time.sleep(0.003)
 
     def clear(self):
         self.buf = ""
@@ -162,8 +169,8 @@ class SerialConsole:
         self.buf = ""
         return False
 
-    def send_lines_slow(self, lines, delay=0.12):
-        """逐行慢速发送，避免 QEMU 串口 UART FIFO 溢出丢字符（长行会被截断/插字符）。"""
+    def send_lines_slow(self, lines, delay=0.15):
+        """逐行慢速发送（send 内部已按 4 字节/3ms 限速，再加行间隔）。"""
         for ln in lines:
             self.send(ln + "\n")
             time.sleep(delay)
@@ -1009,7 +1016,8 @@ def main():
         subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-f", key], check=True)
         pub = open(key + ".pub", encoding="utf-8").read().strip()
 
-        # 串口逐行短命令发送（每行 < 90 字符），公钥按 48 字符分片追加，避免 UART FIFO 溢出截断
+        # 串口逐行短命令发送（每行 < 90 字符），公钥用 printf 分片写入（不换行），
+        # 发送端已按 4 字节/3ms 限速，避免 UART FIFO 溢出丢字符。
         setup_lines = [
             "echo __SMOKE_NET_BEGIN__",
             'TARGET=""; [ -d /sys/class/net/br-lan ] && TARGET=br-lan',
@@ -1020,9 +1028,14 @@ def main():
             "mkdir -p /etc/dropbear /root/.ssh",
             "rm -f /tmp/ak.txt",
         ]
-        for i in range(0, len(pub), 48):
-            setup_lines.append("echo '%s' >> /tmp/ak.txt" % pub[i:i + 48])
+        key_lines = []
+        for i in range(0, len(pub), 32):
+            frag = pub[i:i + 32]
+            redir = ">" if i == 0 else ">>"
+            key_lines.append("printf '%%s' '%s' %s /tmp/ak.txt" % (frag, redir))
+        setup_lines += key_lines
         setup_lines += [
+            'echo "KEYLEN$(wc -c < /tmp/ak.txt)K"',
             "cp /tmp/ak.txt /etc/dropbear/authorized_keys",
             "cp /tmp/ak.txt /root/.ssh/authorized_keys",
             "chmod 600 /etc/dropbear/authorized_keys /root/.ssh/authorized_keys",
@@ -1030,16 +1043,20 @@ def main():
             "echo __SMOKE_NET_READY__",
         ]
         con.buf = ""
-        con.send_lines_slow(setup_lines, delay=0.12)
+        con.send_lines_slow(setup_lines, delay=0.15)
         t_s = time.time()
         get_ready = False
-        while time.time() - t_s < 60:
+        key_ok = False
+        while time.time() - t_s < 90:
             con._pump(0.3)
-            if "__SMOKE_NET_READY__" in con.buf:
+            m = re.search(r"^KEYLEN(\d+)K\r?$", con.buf, re.M)
+            if m:
+                key_ok = (int(m.group(1)) == len(pub))
+            if re.search(r"^__SMOKE_NET_READY__\r?$", con.buf, re.M):
                 get_ready = True
                 break
         if get_ready:
-            log(f"串口: 已配置测试网络与 SSH 公钥（{time.time() - t_s:.0f}s）")
+            log(f"串口: 已配置测试网络与 SSH 公钥（{time.time() - t_s:.0f}s，密钥长度校验={'通过' if key_ok else '失败'}）")
         else:
             log("串口: 配置网络未看到完成标记（继续尝试 SSH）")
 
@@ -1064,7 +1081,7 @@ def main():
             paths = collect_view_paths(split_sections(probe_out))
             if paths:
                 cmd = "echo __SMOKE_VIEW_BEGIN__; " + view_check_cmd(paths) + "; echo __SMOKE_END__"
-                vout = con.run_marked(cmd, begin="__SMOKE_VIEW_BEGIN__", end="__SMOKE_END__", timeout=120)
+                vout = con.run_marked(cmd, begin="__SMOKE_VIEW_BEGIN__", end="__SMOKE_END__", timeout=180)
                 probe_out += "\n###SECTION:views\n" + vout
 
         with open(os.path.join(work, "guest-probe.log"), "w", encoding="utf-8") as f:
