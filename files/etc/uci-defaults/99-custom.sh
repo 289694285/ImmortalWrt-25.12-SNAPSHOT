@@ -127,47 +127,120 @@ elif [ "$count" -gt 1 ]; then
     uci commit network
 fi
 
+# ============ Web 栈判定（提前，供统一证书与 ttyd 使用） ============
+# - 若镜像包含 nginx 且存在 conf.d/*.locations（由 quickfile/quickstart/homelab 等插件带入），
+#   由 nginx 提供 443（自签证书）+ 80 端口 302 跳转到 HTTPS，并停用 uhttpd；
+# - 否则使用 ImmortalWrt 默认的 uhttpd 栈：保留 uhttpd，开启 443（自签证书）
+#   与 redirect_https（80 自动跳转 HTTPS）。
+NGINX_STACK=0
+if [ -x /etc/init.d/nginx ] && ls /etc/nginx/conf.d/*.locations >/dev/null 2>&1; then
+    NGINX_STACK=1
+fi
+echo "Web stack: nginx=$NGINX_STACK" >> "$LOGFILE"
+
+# ============ 统一 HTTPS 自签证书（含 IP/DNS SAN，Web 与 ttyd 共用） ============
+# nginx-util / 旧 uhttpd 默认生成的自签证书没有 subjectAltName，浏览器和基于 Go 的程序
+# （例如 quickfile 文件管理后端校验 LuCI 会话）都会因缺少 IP SAN 报错：
+#   x509: cannot validate certificate for 192.168.100.1 because it doesn't contain any IP SANs
+# 这里在首次启动时统一生成一张包含 127.0.0.1 / LAN 管理 IP / 主机名 SAN 的 PEM 证书，
+# Web 服务、LuCI 内嵌终端 ttyd 共用同一张证书，并写入系统信任目录。
+CERT_HOST=$(uci -q get system.@system[0].hostname)
+[ -n "$CERT_HOST" ] || CERT_HOST="OpenWrt"
+CERT_LAN_IP=$(uci -q get network.lan.ipaddr)
+CERT_LAN_IP=${CERT_LAN_IP%%/*}
+CERT_LAN_IP=$(echo "$CERT_LAN_IP" | awk '{print $1}')
+if [ -z "$CERT_LAN_IP" ]; then
+    CERT_LAN_IP=$(ip -4 addr show br-lan 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1)
+fi
+case "$CERT_LAN_IP" in
+    [0-9]*.[0-9]*.[0-9]*.[0-9]*) ;;
+    *) CERT_LAN_IP="" ;;
+esac
+CERT_SAN="DNS:$CERT_HOST,DNS:localhost,DNS:homelab.lan,IP:127.0.0.1,IP:192.168.100.1"
+if [ -n "$CERT_LAN_IP" ] && [ "$CERT_LAN_IP" != "192.168.100.1" ]; then
+    CERT_SAN="$CERT_SAN,IP:$CERT_LAN_IP"
+fi
+if [ "$NGINX_STACK" = "1" ]; then
+    WEB_CRT="/etc/nginx/conf.d/_lan.crt"
+    WEB_KEY="/etc/nginx/conf.d/_lan.key"
+else
+    WEB_CRT="/etc/uhttpd.crt"
+    WEB_KEY="/etc/uhttpd.key"
+fi
+CERT_STAMP="/etc/lan-cert-sat.v2"
+gen_web_cert() {
+    [ -x /usr/sbin/px5g ] || return 1
+    mkdir -p "$(dirname "$WEB_CRT")"
+    rm -f "$WEB_CRT" "$WEB_KEY"
+    # ImmortalWrt px5g-openssl：单条逗号分隔 SAN 即可
+    /usr/sbin/px5g selfsigned -days 3650 -newkey rsa:2048 \
+        -keyout "$WEB_KEY" -out "$WEB_CRT" \
+        -subj "/CN=$CERT_HOST" \
+        -addext extendedKeyUsage=serverAuth \
+        -addext "subjectAltName=$CERT_SAN" >>"$LOGFILE" 2>&1
+    if [ -s "$WEB_CRT" ] && [ -s "$WEB_KEY" ]; then
+        return 0
+    fi
+    # 官方 px5g-mbedtls 回退：每个 -addext 只写一个 subjectAltName 条目
+    rm -f "$WEB_CRT" "$WEB_KEY"
+    set -- -addext extendedKeyUsage=serverAuth \
+        -addext "subjectAltName=DNS:$CERT_HOST" \
+        -addext "subjectAltName=DNS:localhost" \
+        -addext "subjectAltName=IP:127.0.0.1" \
+        -addext "subjectAltName=IP:192.168.100.1"
+    if [ -n "$CERT_LAN_IP" ] && [ "$CERT_LAN_IP" != "192.168.100.1" ]; then
+        set -- "$@" -addext "subjectAltName=IP:$CERT_LAN_IP"
+    fi
+    /usr/sbin/px5g selfsigned -days 3650 -newkey rsa:2048 \
+        -keyout "$WEB_KEY" -out "$WEB_CRT" \
+        -subj "/CN=$CERT_HOST" "$@" >>"$LOGFILE" 2>&1
+    [ -s "$WEB_CRT" ] && [ -s "$WEB_KEY" ]
+}
+if [ ! -f "$CERT_STAMP" ] || [ ! -s "$WEB_CRT" ] || [ ! -s "$WEB_KEY" ]; then
+    if gen_web_cert; then
+        chmod 600 "$WEB_KEY"
+        chmod 644 "$WEB_CRT"
+        touch "$CERT_STAMP"
+        echo "LAN cert generated: $WEB_CRT (SAN=$CERT_SAN)" >> "$LOGFILE"
+    else
+        echo "LAN cert generation failed (px5g missing?)" >> "$LOGFILE"
+    fi
+fi
+# 写入系统信任目录，供 Go 后端（quickfile 等）、curl/wget 校验通过
+if [ -s "$WEB_CRT" ]; then
+    mkdir -p /etc/ssl/certs
+    cp -f "$WEB_CRT" /etc/ssl/certs/lan-selfsigned.crt
+    chmod 644 /etc/ssl/certs/lan-selfsigned.crt
+    _cert_line=$(sed -n '2p' "$WEB_CRT" 2>/dev/null)
+    if [ -f /etc/ssl/certs/ca-certificates.crt ] && [ -n "$_cert_line" ] && ! grep -qF "$_cert_line" /etc/ssl/certs/ca-certificates.crt 2>/dev/null; then
+        cat "$WEB_CRT" >> /etc/ssl/certs/ca-certificates.crt
+        echo "LAN cert appended to ca-certificates.crt" >> "$LOGFILE"
+    fi
+fi
+
 # 设置所有网口可访问网页终端，并为 ttyd 启用 HTTPS：
 # LuCI 已强制 HTTPS，若 ttyd 仍为 HTTP，LuCI 内嵌终端 iframe 会被浏览器混合内容拦截；
-# 这里用 px5g 生成 PEM 自签证书（与 uhttpd 的 DER 证书分开），ttyd 以 ssl=1 监听 7681。
+# ttyd 复用上面生成的同一张 LAN 证书（同一 CN/SAN），浏览器对 LuCI 证书的信任/例外
+# 可同时适用于 7681 端口的终端页面，避免 iframe 内证书校验失败。
 if [ -f /etc/config/ttyd ]; then
     uci -q delete ttyd.@ttyd[0].interface
-    if [ ! -s /etc/ttyd.crt ] || [ ! -s /etc/ttyd.key ]; then
-        if [ -x /usr/sbin/px5g ]; then
-            _ttyd_host=$(uci -q get system.@system[0].hostname)
-            [ -n "$_ttyd_host" ] || _ttyd_host="OpenWrt"
-            _ttyd_ip=$(uci -q get network.lan.ipaddr)
-            # 先按 OpenSSL 风格（逗号分隔的多 SAN 列表）生成：ImmortalWrt 的 px5g-openssl 支持该写法；
-            # 官方 OpenWrt 用 px5g-mbedtls，要求每个 -addext 只写一个 subjectAltName 条目，失败后重试逐条写入。
-            /usr/sbin/px5g selfsigned -days 3650 -newkey rsa:2048 \
-                -keyout /etc/ttyd.key -out /etc/ttyd.crt \
-                -subj "/CN=$_ttyd_host" \
-                -addext extendedKeyUsage=serverAuth \
-                -addext "subjectAltName=DNS:$_ttyd_host,DNS:localhost,IP:127.0.0.1${_ttyd_ip:+,IP:$_ttyd_ip}" >>"$LOGFILE" 2>&1
-            if [ ! -s /etc/ttyd.crt ] || [ ! -s /etc/ttyd.key ]; then
-                rm -f /etc/ttyd.crt /etc/ttyd.key
-                set -- -addext extendedKeyUsage=serverAuth \
-                    -addext "subjectAltName=DNS:$_ttyd_host" \
-                    -addext "subjectAltName=DNS:localhost" \
-                    -addext "subjectAltName=IP:127.0.0.1"
-                [ -n "$_ttyd_ip" ] && set -- "$@" -addext "subjectAltName=IP:$_ttyd_ip"
-                /usr/sbin/px5g selfsigned -days 3650 -newkey rsa:2048 \
-                    -keyout /etc/ttyd.key -out /etc/ttyd.crt \
-                    -subj "/CN=$_ttyd_host" "$@" >>"$LOGFILE" 2>&1
-            fi
-        fi
-    fi
-    if [ -s /etc/ttyd.crt ] && [ -s /etc/ttyd.key ]; then
+    if [ -s "$WEB_CRT" ] && [ -s "$WEB_KEY" ]; then
+        cp -f "$WEB_CRT" /etc/ttyd.crt
+        cp -f "$WEB_KEY" /etc/ttyd.key
+        chmod 644 /etc/ttyd.crt
         chmod 600 /etc/ttyd.key
         uci set ttyd.@ttyd[0].ssl='1'
         uci set ttyd.@ttyd[0].ssl_cert='/etc/ttyd.crt'
         uci set ttyd.@ttyd[0].ssl_key='/etc/ttyd.key'
-        echo "ttyd https enabled (ssl=1, cert=/etc/ttyd.crt)" >> "$LOGFILE"
+        echo "ttyd https enabled (shared LAN cert)" >> "$LOGFILE"
     else
-        echo "ttyd https skipped: cert not generated (px5g missing?)" >> "$LOGFILE"
+        echo "ttyd https skipped: LAN cert unavailable" >> "$LOGFILE"
     fi
     uci commit ttyd
-    [ -x /etc/init.d/ttyd ] && /etc/init.d/ttyd restart >>"$LOGFILE" 2>&1
+    if [ -x /etc/init.d/ttyd ]; then
+        /etc/init.d/ttyd enable
+        /etc/init.d/ttyd restart >>"$LOGFILE" 2>&1
+    fi
 fi
 
 # 设置所有网口可连接 SSH
@@ -187,17 +260,7 @@ if [ -f /usr/lib/lua/luci/controller/advancedplus.lua ]; then
     echo "fix ttyd show msg: /usb/bin/zsh: not found" >>$LOGFILE
 fi
 
-# Web 栈处理：
-#  - 若镜像包含 nginx 且存在 conf.d/*.locations（由 quickfile/quickstart 等插件带入），
-#    由 nginx 提供 443（自签证书）+ 80 端口 302 跳转到 HTTPS，并停用 uhttpd；
-#  - 否则使用 ImmortalWrt 默认的 uhttpd 栈：保留 uhttpd，开启 443（px5g 自签证书）
-#    与 redirect_https（80 自动跳转 HTTPS）。
-NGINX_STACK=0
-if [ -x /etc/init.d/nginx ] && ls /etc/nginx/conf.d/*.locations >/dev/null 2>&1; then
-    NGINX_STACK=1
-fi
-echo "Web stack: nginx=$NGINX_STACK" >> "$LOGFILE"
-
+# Web 栈处理（NGINX_STACK 已在本脚本前部判定；443 证书使用统一生成的 SAN 证书）：
 if [ "$NGINX_STACK" = "1" ]; then
     uci set nginx.global.uci_enable='true'
     uci del nginx._lan 2>/dev/null
@@ -308,6 +371,56 @@ if [ "$NGINX_STACK" = "1" ]; then
     fi
     ubus call service delete '{"name":"uhttpd"}' >/dev/null 2>&1
     for p in $(pidof uhttpd 2>/dev/null); do kill "$p" 2>/dev/null; done
+fi
+
+# ============ HomeLab OS 首次启动修复 ============
+# 1) luci-app-homelab 把前端 dist 装在 /overlay/apps/hl-home/dist，但 /overlay 是独立挂载分区，
+#    squashfs 里的文件会被挂载点遮住导致 agent 的 -static 目录为空、控制台无法打开；
+#    首次启动时把 squashfs（/rom）里的 dist 复制到已挂载的 /overlay/apps/hl-home/dist。
+# 2) 构建期写入 /overlay 的 auth.json 同样会被遮住；首次启动重新生成管理员密码，并按当前
+#    proxySecretHex 重新渲染 nginx locations（避免旧密钥与运行时 auth.json 不一致导致 502/403）。
+# 3) LuCI 入口页的“打开控制台”指向 https://<host>/（会被 nginx 默认站点交给 LuCI），
+#    改为实际可用的 https://<host>/hl。
+if [ -x /usr/local/bin/homelab-agent ] || [ -f /etc/init.d/homelab-agent ]; then
+    HL_DATA="/overlay/apps/hl-home"
+    mkdir -p "$HL_DATA"
+    chmod 700 "$HL_DATA" 2>/dev/null
+    if [ ! -f "$HL_DATA/dist/index.html" ]; then
+        for _hl_src in /rom/overlay/apps/hl-home/dist /usr/share/homelab-os/dist; do
+            if [ -f "$_hl_src/index.html" ]; then
+                mkdir -p "$HL_DATA/dist"
+                cp -a "$_hl_src/." "$HL_DATA/dist/"
+                echo "homelab dist restored: $_hl_src -> $HL_DATA/dist" >> "$LOGFILE"
+                break
+            fi
+        done
+    fi
+    if [ -x /usr/local/bin/homelab-agent ] && [ ! -s "$HL_DATA/auth.json" ]; then
+        _hl_pass=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 16)
+        if [ -n "$_hl_pass" ] && printf '%s\n' "$_hl_pass" | /usr/local/bin/homelab-agent --init-auth --out "$HL_DATA/auth.json" >/dev/null 2>&1; then
+            ( umask 077; printf '%s\n' "$_hl_pass" > "$HL_DATA/initial-password.txt" )
+            chmod 600 "$HL_DATA/initial-password.txt" 2>/dev/null
+            echo "homelab admin password generated: $HL_DATA/initial-password.txt" >> "$LOGFILE"
+        else
+            echo "homelab --init-auth failed" >> "$LOGFILE"
+        fi
+    fi
+    _hl_secret=$(sed -n 's/.*"proxySecretHex"[[:space:]]*:[[:space:]]*"\([0-9A-Fa-f]*\)".*/\1/p' "$HL_DATA/auth.json" 2>/dev/null | head -n 1)
+    if [ -n "$_hl_secret" ] && [ -f /usr/share/homelab-os/nginx/homelab-console.locations.tpl ] && [ -d /etc/nginx/conf.d ]; then
+        sed "s/__HL_PROXY_SECRET__/$_hl_secret/g" /usr/share/homelab-os/nginx/homelab-console.locations.tpl > /etc/nginx/conf.d/homelab-console.locations.tmp
+        mv -f /etc/nginx/conf.d/homelab-console.locations.tmp /etc/nginx/conf.d/homelab-console.locations
+        chmod 644 /etc/nginx/conf.d/homelab-console.locations
+        echo "homelab nginx locations rendered" >> "$LOGFILE"
+    else
+        echo "homelab nginx locations skipped (secret=$_hl_secret template missing?)" >> "$LOGFILE"
+    fi
+    _hl_js="/www/luci-static/resources/view/homelab/console_hl2.js"
+    if [ -f "$_hl_js" ]; then
+        sed -i "s#var httpsUrl = 'https://' + host + '/';#var httpsUrl = 'https://' + host + '/hl';#" "$_hl_js"
+    fi
+    for svc in homelab-cgroup homelab-guardian homelab-agent; do
+        [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc enable 2>/dev/null
+    done
 fi
 
 # 为 Docker 数据目录 /opt/docker 准备独立 ext4 文件系统（overlay 根文件系统上不能再叠 overlay）
