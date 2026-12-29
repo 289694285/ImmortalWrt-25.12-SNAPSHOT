@@ -1,0 +1,289 @@
+name: Build OpenWrt 25.12.7 x86-64
+on:
+  workflow_dispatch:
+    inputs:
+      custom_router_ip:
+        description: "请设置路由器的管理地址(仅对多网口路由器有效) 格式:192.168.x.1 或 10.x.x.1"
+        required: true
+        default: "192.168.100.1"
+      # 官方发布新版本后：在下方 options 里追加一行（如 - '25.12.8'），并把 default 改为新版本号即可
+      openwrt_version:
+        description: "官方 OpenWrt 版本（对应 openwrt/imagebuilder:x86-64-<版本> 标签）"
+        required: true
+        type: choice
+        default: '25.12.7'
+        options:
+        - '25.12.7'
+      profile:
+        description: '选择软件包空间大小'
+        required: true
+        type: choice
+        default: '1G'
+        options:
+        - '1G'
+        - '2G'
+        - '3G'
+        - '4G'
+        - '10G'
+        - '20G'
+        - '30G'
+      enable_store:
+        description: "集成 store 商店"
+        required: false
+        type: boolean
+        default: false
+      include_docker:
+        description: |
+          是否编译 Docker 插件
+        required: true
+        default: 'yes'
+        type: choice
+        options:
+        - 'yes'
+        - 'no'
+      enable_pppoe:
+        description: "是否配置PPPoE拨号信息?"
+        required: true
+        default: 'no'
+        type: choice
+        options:
+        - 'yes'
+        - 'no'
+      pppoe_account:
+        description: "宽带账号 (若启用PPPoE)"
+        required: false
+      pppoe_password:
+        description: "宽带密码 (若启用PPPoE)"
+        required: false
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+    - name: Set executable permissions
+      run: chmod +x ${{ github.workspace }}/x86-64/build-openwrt25.sh
+    - name: Download Lucky Wanji 3.8.1-r1
+      run: |
+        set -euo pipefail
+        mkdir -p lucky-apks
+        ok=0
+        for BASE in "https://release.66666.host" "https://lucky666.cn/release"; do
+          rm -f lucky-apks/*.apk
+          if curl -fsSL --retry 3 --connect-timeout 30 -o lucky-apks/lucky-3.8.1-r1.apk "$BASE/v3.8.1/apk/wanji/x86_64/lucky-3.8.1-r1.apk" \
+            && curl -fsSL --retry 3 --connect-timeout 30 -o lucky-apks/luci-app-lucky-3.0.0-r31.apk "$BASE/v3.8.1/apk/luci-app-lucky-3.0.0-r31.apk" \
+            && curl -fsSL --retry 3 --connect-timeout 30 -o lucky-apks/luci-i18n-lucky-zh-cn-0.261104.04254.apk "$BASE/v3.8.1/apk/luci-i18n-lucky-zh-cn-0.261104.04254.apk"; then
+            echo "Downloaded Lucky Wanji 3.8.1-r1 from $BASE"
+            ok=1
+            break
+          fi
+        done
+        if [ "$ok" != "1" ]; then
+          echo "::error::Lucky Wanji 3.8.1-r1 下载失败"
+          exit 1
+        fi
+        cd lucky-apks
+        sha256sum -c <<'EOF'
+        d9d675fbf49c75fc507e273e9defbc26fe4d620641ebc604b288f7915858c3b2  lucky-3.8.1-r1.apk
+        8e772fcc3e1e1487691147de839322d01103abead520a8b94548fedd2ac1e322  luci-app-lucky-3.0.0-r31.apk
+        e58ba8f20a85ca078bd377969bc6345e24758942b74dbc873dee2b791216a790  luci-i18n-lucky-zh-cn-0.261104.04254.apk
+        EOF
+        ls -lh
+    - name: Save Custom Router IP into OpenWrt files
+      run: |
+        mkdir -p "${{ github.workspace }}/custom"
+        echo "${{ github.event.inputs.custom_router_ip }}" > "${{ github.workspace }}/custom/custom_router_ip.txt"
+        echo "您设置的路由器管理地址是:${{ github.event.inputs.custom_router_ip }}"
+    # 后续步骤会将该文件映射到路由器/etc/config/custom_router_ip.txt 以便用于开机脚本99-custom.sh读取用户设置的ip
+    - name: Validate PPPoE Inputs
+      run: |
+        if [[ "${{ inputs.enable_pppoe }}" == "yes" ]]; then
+          if [[ -z "${{ inputs.pppoe_account }}" || -z "${{ inputs.pppoe_password }}" ]]; then
+            echo "Error: PPPoE account and password must be provided when PPPoE is enabled!"
+            exit 1
+          fi
+        fi
+    - name: Enable Store integration
+      run: |
+        if [ "${{ github.event.inputs.enable_store }}" == "true" ]; then
+          echo 'CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-store"' >> shell/apk-custom-packages.sh
+          echo "✅ 已追加 luci-app-store"
+        else
+          echo "❎ 未启用 luci-app-store"
+        fi
+    - name: Build OpenWrt-25.12.7-x86-64-efi
+      run: |
+        profile="${{ github.event.inputs.profile }}"
+        case "$profile" in
+          1G) ROOTFS_SIZE=1024 ;;
+          2G) ROOTFS_SIZE=2048 ;;
+          3G) ROOTFS_SIZE=3072 ;;
+          4G) ROOTFS_SIZE=4096 ;;
+          10G) ROOTFS_SIZE=10240 ;;
+          20G) ROOTFS_SIZE=20480 ;;
+          30G) ROOTFS_SIZE=30720 ;;
+        esac
+        echo "ROOTFS_SIZE=$ROOTFS_SIZE" >> $GITHUB_ENV
+        grep -q 'lucky-apks' x86-64/build-openwrt25.sh || { echo "::error::build-openwrt25.sh 缺少 Lucky Wanji 替换逻辑"; exit 1; }
+        grep -q 'conv=notrunc,sparse' x86-64/build-openwrt25.sh || { echo "::error::build-openwrt25.sh 缺少大分区补丁"; exit 1; }
+        include_docker="${{ github.event.inputs.include_docker }}"
+        IMB_IMAGE="openwrt/imagebuilder:x86-64-${{ github.event.inputs.openwrt_version }}"
+        echo "Using ImageBuilder: $IMB_IMAGE"
+        echo "Building for rootfs_size: $profile"
+        docker run --rm -i \
+          --user root \
+          -v "${{ github.workspace }}/bin:/builder/bin" \
+          -v "${{ github.workspace }}/files:/builder/files" \
+          -v "${{ github.workspace }}/custom:/builder/files/etc/config" \
+          -v "${{ github.workspace }}/shell:/builder/shell" \
+          -v "${{ github.workspace }}/x86-64/build-openwrt25.sh:/builder/build.sh" \
+          -v "${{ github.workspace }}/lucky-apks:/builder/lucky-apks" \
+          -e PROFILE=$ROOTFS_SIZE \
+          -e INCLUDE_DOCKER=$include_docker \
+          -e ENABLE_PPPOE=${{ inputs.enable_pppoe }} \
+          -e PPPOE_ACCOUNT=${{ inputs.pppoe_account }} \
+          -e PPPOE_PASSWORD=${{ inputs.。pppoe_password }} \
+          "$IMB_IMAGE" /bin/bash /builder/build.sh
+    - name: Verify security fixes
+      run: |
+        echo "=== 关键组件版本核对 ==="
+        grep -E '^(uhttpd|uhttpd-mod-ubus|dnsmasq-full|odhcpd-ipv6only|dropbear|kernel|lucky|luci-app-lucky|luci-i18n-lucky-zh-cn|base-files) ' bin/targets/x86/64/*.manifest || true
+        if grep -q '^CUSTOM_PACKAGES=.*luci-app-lucky' shell/apk-custom-packages.sh; then
+          if ! grep -q '^lucky - 3\.8\.1-r1' bin/targets/x86/64/*.manifest; then
+            echo "::error::Lucky Wanji 版本不是 3.8.1-r1"
+            exit 1
+          fi
+          echo "Lucky Wanji 3.8.1-r1 校验通过"
+        else
+          echo "Lucky Wanji 未启用（shell/apk-custom-packages.sh 中已注释），跳过 Lucky 版本校验"
+        fi
+        UHTTPD_VER=$(awk '$1=="uhttpd"{print $3}' bin/targets/x86/64/*.manifest | head -n1)
+        if [ -z "$UHTTPD_VER" ]; then
+          echo "::error::manifest 中未找到 uhttpd"
+          exit 1
+        fi
+        echo "uhttpd 版本: $UHTTPD_VER"
+        UHTTPD_DATE="${UHTTPD_VER%%~*}"
+        UHTTPD_DATE="${UHTTPD_DATE%%-*}"
+        if [[ "$UHTTPD_DATE" < "2026.11.05" ]]; then
+          echo "::error::uhttpd $UHTTPD_VER 低于修复版本 2026.11.05~93b05e0b（存在远程代码执行漏洞）"
+          exit 1
+        fi
+        if [[ "$UHTTPD_DATE" == "2026.11.05" && "$UHTTPD_VER" != 2026.11.05~93b05e0b* ]]; then
+          echo "::error::uhttpd $UHTTPD_VER 不是修复提交 93b05e0b"
+          exit 1
+        fi
+        echo "uhttpd 版本安全校验通过: $UHTTPD_VER"
+    - name: Create info
+      run: |
+        cat > ${{ github.workspace }}/router-info.md << EOF
+        ![](https://img.shields.io/badge/%E8%8B%A5%E4%B8%8B%E8%BD%BD%E6%85%A2%E5%8F%AF%E5%A5%97%E7%94%A8%E5%9B%BD%E5%86%85%E5%8A%A0%E9%80%9F%E7%AB%99%E4%B8%8B%E8%BD%BD-FC7C0D?logo=github&logoColor=fff&labelColor=000&style=for-the-badge)
+        - 🏠 **后台地址**: ${{ github.event.inputs.custom_router_ip }}
+        - 👤 **用户名**: root
+        - 🔑 **密码**: 无
+        - 📦 **系统**: OpenWrt ${{ github.event.inputs.openwrt_version }}（官方 ImageBuilder 构建）
+        EOF
+        if [ "${{ github.event.inputs.include_docker }}" == "yes" ]; then
+          extra_content="#### 默认带docker"
+          echo -e "\n$extra_content" >> ${{ github.workspace }}/router-info.md
+        else
+          echo -e "\n#### 不带docker" >> ${{ github.workspace }}/router-info.md
+        fi
+    - name: Rename firmware for release history
+      run: |
+        mkdir -p release-assets
+        RUN_NUMBER="${{ github.run_number }}"
+        PROFILE="${{ github.event.inputs.profile }}"
+        for f in bin/targets/x86/64/*squashfs-combined-efi.img.gz; do
+          base="$(basename "$f" .img.gz)"
+          out="release-assets/${base}-run${RUN_NUMBER}-${PROFILE}.img.gz"
+          cp -v "$f" "$out"
+        done
+        (cd release-assets && sha256sum *.img.gz > "sha256sum-run${RUN_NUMBER}.txt")
+        ls -lh release-assets
+    - name: Upload OpenWrt 25.12.7 as release assets
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: Autobuild-openwrt-${{ github.event.inputs.openwrt_version }}-x86-64
+        body_path: ${{ github.workspace }}/router-info.md
+        files: |
+          ${{ github.workspace }}/release-assets/*.img.gz
+          ${{ github.workspace }}/release-assets/sha256sum-*.txt
+        token: ${{ secrets.GITHUB_TOKEN }}
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  smoke-test:
+    name: QEMU Smoke Test
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+    - name: Install QEMU
+      run: |
+        set -e
+        export DEBIAN_FRONTEND=noninteractive
+        sudo -E apt-get update -qq
+        sudo -E apt-get install -y -qq qemu-system-x86 ovmf
+        qemu-system-x86_64 --version | head -1
+        ls /usr/share/OVMF/ 2>/dev/null | head -5 || true
+        if [ -w /dev/kvm ]; then echo "KVM 可用"; else echo "KVM 不可用，使用 TCG 软件模拟"; fi
+    - name: Download firmware from release
+      run: |
+        set -euo pipefail
+        RUN_NUMBER="${{ github.run_number }}"
+        REPO="${{ github.repository }}"
+        if sudo mkdir -p /mnt/smoke 2>/dev/null && sudo chown "$(id -u):$(id -g)" /mnt/smoke; then
+          WORK=/mnt/smoke
+        else
+          WORK="$RUNNER_TEMP/smoke"
+          mkdir -p "$WORK"
+        fi
+        echo "WORK=$WORK" >> "$GITHUB_ENV"
+        df -h "$WORK"
+        TAG="Autobuild-openwrt-${{ github.event.inputs.openwrt_version }}-x86-64"
+        SUM_FILE="sha256sum-run${RUN_NUMBER}.txt"
+        curl -fsSL --retry 3 --retry-delay 5 -o "$WORK/$SUM_FILE" \
+          "https://github.com/${REPO}/releases/download/${TAG}/${SUM_FILE}"
+        cat "$WORK/$SUM_FILE"
+        HASH=$(awk 'NR==1{print $1}' "$WORK/$SUM_FILE")
+        IMG_NAME=$(awk 'NR==1{print $2}' "$WORK/$SUM_FILE" | sed 's/^\*//' | xargs -r basename)
+        echo "固件: $IMG_NAME  期望 SHA256: $HASH"
+        curl -fsSL --retry 3 --retry-delay 5 -o "$WORK/fw.img.gz" \
+          "https://github.com/${REPO}/releases/download/${TAG}/${IMG_NAME}"
+        echo "$HASH  $WORK/fw.img.gz" | sha256sum -c -
+        echo "校验通过，解压为稀疏文件..."
+        time gzip -dc "$WORK/fw.img.gz" | dd of="$WORK/fw.img" bs=1M conv=sparse status=none
+        rm -f "$WORK/fw.img.gz"
+        ls -lh "$WORK/fw.img"
+        du -sh "$WORK/fw.img"
+        df -h "$WORK"
+    - name: Boot in QEMU and run smoke checks
+      run: |
+        python3 x86-64/smoke_test.py \
+          --work "$WORK" \
+          --image "$WORK/fw.img" \
+          --expected-ip "${{ github.event.inputs.custom_router_ip }}" \
+          --profile "${{ github.event.inputs.profile }}" \
+          --with-docker "${{ github.event.inputs.include_docker }}" \
+          --probe x86-64/smoke-probe.sh \
+          --serial-log "$WORK/serial.log"
+    - name: Collect smoke test logs
+      if: always()
+      run: |
+        mkdir -p smoke-artifacts
+        if [ -n "${WORK:-}" ] && [ -d "$WORK" ]; then
+          cp -f "$WORK/smoke-report.md" "$WORK/guest-probe.log" "$WORK/serial.log" "$WORK/qemu.err" smoke-artifacts/ 2>/dev/null || true
+        fi
+        ls -la smoke-artifacts || true
+    - name: Upload smoke test logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: smoke-test-openwrt-${{ github.event.inputs.openwrt_version }}-run${{ github.run_number }}
+        path: smoke-artifacts/
+        if-no-files-found: ignore
+        retention-days: 14
