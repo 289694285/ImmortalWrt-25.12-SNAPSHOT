@@ -754,6 +754,28 @@ def analyze(sec, args):
             add(FAIL, "HomeLab 默认初始密码（password）",
                 f"initial-password.txt={hpw!r}，login={hlogin[:140]!r}")
 
+    # ---- 文件管理 quickfile：HTTPS 会话 Cookie 适配（sysauth_https -> sysauth_http）----
+    qf_txt = sec.get("quickfile", "")
+    if nginx_stack and "QF_INSTALLED:yes" in qf_txt:
+        m_qp = re.search(r"^QF_PAGE:(\d+)", qf_txt, re.M)
+        m_qapi = re.search(r"^QF_API:(\d+)", qf_txt, re.M)
+        m_qtitle = re.search(r"^QF_PAGE_TITLE:(.*)$", qf_txt, re.M)
+        m_qfix = re.search(r"^QF_COOKIE_FIX:(\d+)", qf_txt, re.M)
+        m_qbody = re.search(r"^QF_API_BODY:(.*)$", qf_txt, re.M)
+        m_qver = re.search(r"^QF_VERSION:(.*)$", qf_txt, re.M)
+        qp = int(m_qp.group(1)) if m_qp else None
+        qapi = int(m_qapi.group(1)) if m_qapi else None
+        qtitle = m_qtitle.group(1).strip() if m_qtitle else ""
+        qfix = int(m_qfix.group(1)) if m_qfix else 0
+        qbody = m_qbody.group(1).strip() if m_qbody else ""
+        qver = m_qver.group(1).strip() if m_qver else ""
+        if qp in ok_codes and "Quick" in qtitle and qapi == 200 and (qbody.startswith("[") or qbody.startswith("{")):
+            add(PASS, "文件管理 quickfile 会话校验（sysauth_https Cookie 适配）",
+                f"{qver}；cookie 映射 {qfix} 处；页面 {qp}（{qtitle}），/api/list {qapi}，返回 {qbody[:60]}")
+        else:
+            add(FAIL, "文件管理 quickfile 会话校验（sysauth_https Cookie 适配）",
+                f"{qver}；cookie 映射 {qfix} 处；页面 {qp}（{qtitle!r}），/api/list {qapi}，body={qbody[:100]!r}")
+
     ubus_txt = sec.get("luci_ubus_login", "")
     if "ubus_rpc_session" in ubus_txt:
         add(PASS, "LuCI 登录接口（https://127.0.0.1/ubus，root 空密码）", "已获取会话 token")

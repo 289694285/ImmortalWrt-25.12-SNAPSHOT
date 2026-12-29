@@ -305,6 +305,37 @@ else
     fi
 fi
 
+# ============ quickfile 1.0.16 会话 Cookie 适配（sysauth_https -> sysauth_http） ============
+# quickfile 1.0.16 只读取名为 sysauth_http 的 LuCI 会话 Cookie；而 nginx HTTPS 栈下
+# LuCI 下发的是 sysauth_https，导致文件管理页面与 /api/ 全部返回 401
+# （{"error":"invalid session"} / "Invalid or expired session token."），与是否设置 root 密码无关。
+# 在 nginx 反向代理层把 sysauth_https 映射为 sysauth_http 后再转发给 quickfile 后端。
+QF_LOC="/etc/nginx/conf.d/quickfile.locations"
+if [ -f "$QF_LOC" ]; then
+    if ! grep -q 'sysauth_http=\$cookie_sysauth_https' "$QF_LOC"; then
+        sed -i 's|proxy_set_header Host \$host;|proxy_set_header Host $host;\n\t\tproxy_set_header Cookie "sysauth_http=$cookie_sysauth_https; $http_cookie";|g' "$QF_LOC"
+        echo "quickfile locations: map sysauth_https -> sysauth_http" >> "$LOGFILE"
+    fi
+    # 每次开机再校验一次（apk 升级/重装 quickfile 会重置 locations 文件）
+    cat > /etc/init.d/quickfile-cookie-fix <<'QF_COOKIE_EOF'
+#!/bin/sh /etc/rc.common
+# quickfile 1.0.16 仅识别 sysauth_http Cookie；HTTPS 下 LuCI 下发 sysauth_https。
+# 开机为 nginx 的 quickfile 反代补上 Cookie 映射，保证文件管理可通过 LuCI 会话校验。
+START=18
+
+QF_LOC="/etc/nginx/conf.d/quickfile.locations"
+QF_SED='s|proxy_set_header Host \$host;|proxy_set_header Host $host;\n\t\tproxy_set_header Cookie "sysauth_http=$cookie_sysauth_https; $http_cookie";|g'
+start() {
+    [ -f "$QF_LOC" ] || return 0
+    grep -q 'sysauth_http=\$cookie_sysauth_https' "$QF_LOC" && return 0
+    sed -i "$QF_SED" "$QF_LOC" 2>/dev/null
+    [ -x /etc/init.d/nginx ] && /etc/init.d/nginx reload >/dev/null 2>&1
+}
+QF_COOKIE_EOF
+    chmod 755 /etc/init.d/quickfile-cookie-fix
+    /etc/init.d/quickfile-cookie-fix enable 2>/dev/null
+fi
+
 # 若安装了dockerd 则设置docker的防火墙规则
 # 扩大docker涵盖的子网范围 '172.16.0.0/12'
 # 方便各类docker容器的端口顺利通过防火墙 

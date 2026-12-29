@@ -170,6 +170,24 @@ else
   echo "HL_HOMELAB:no"
 fi
 
+sec quickfile
+if [ -x /usr/bin/quickfile ] && [ -f /etc/nginx/conf.d/quickfile.locations ]; then
+  echo "QF_INSTALLED:yes"
+  echo "QF_VERSION:$(/usr/bin/quickfile -v 2>&1 | head -n 1)"
+  echo "QF_COOKIE_FIX:$(grep -c 'sysauth_http=\$cookie_sysauth_https' /etc/nginx/conf.d/quickfile.locations 2>/dev/null)"
+  QSID=$(curl -sk -m 10 -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":""}]}' \
+    https://127.0.0.1/ubus 2>/dev/null | sed -n 's/.*"ubus_rpc_session":"\([0-9a-f]\{32\}\)".*/\1/p')
+  echo "QF_SID:$QSID"
+  # 模拟浏览器场景：HTTPS 下 LuCI 只下发 sysauth_https Cookie
+  echo "QF_PAGE:$(curl -sk -m 8 -H "Cookie: sysauth_https=$QSID" -o /tmp/smoke_qf.html -w '%{http_code}' 'https://127.0.0.1/cgi-bin/luci/quickfile?host=https%3A%2F%2F127.0.0.1' 2>&1)"
+  echo "QF_PAGE_TITLE:$(grep -o '<title>[^<]*</title>' /tmp/smoke_qf.html 2>/dev/null | head -n 1)"
+  echo "QF_API:$(curl -sk -m 8 -H "Cookie: sysauth_https=$QSID" -o /tmp/smoke_qf_api.json -w '%{http_code}' 'https://127.0.0.1/cgi-bin/luci/quickfile/api/list?dir=%2F' 2>&1)"
+  echo "QF_API_BODY:$(head -c 160 /tmp/smoke_qf_api.json 2>/dev/null | tr '\n' ' ')"
+else
+  echo "QF_INSTALLED:no"
+fi
+
 sec luci_ubus_login
 curl -sk -m 10 -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":""}]}' \
