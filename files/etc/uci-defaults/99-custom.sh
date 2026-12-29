@@ -127,8 +127,35 @@ elif [ "$count" -gt 1 ]; then
     uci commit network
 fi
 
-# 设置所有网口可访问网页终端
-[ -f /etc/config/ttyd ] && uci delete ttyd.@ttyd[0].interface
+# 设置所有网口可访问网页终端，并为 ttyd 启用 HTTPS：
+# LuCI 已强制 HTTPS，若 ttyd 仍为 HTTP，LuCI 内嵌终端 iframe 会被浏览器混合内容拦截；
+# 这里用 px5g 生成 PEM 自签证书（与 uhttpd 的 DER 证书分开），ttyd 以 ssl=1 监听 7681。
+if [ -f /etc/config/ttyd ]; then
+    uci -q delete ttyd.@ttyd[0].interface
+    if [ ! -s /etc/ttyd.crt ] || [ ! -s /etc/ttyd.key ]; then
+        if [ -x /usr/sbin/px5g ]; then
+            TTYD_SAN="DNS:ImmortalWrt,DNS:localhost,IP:127.0.0.1"
+            _ttyd_ip=$(uci -q get network.lan.ipaddr)
+            [ -n "$_ttyd_ip" ] && TTYD_SAN="$TTYD_SAN,IP:$_ttyd_ip"
+            /usr/sbin/px5g selfsigned -days 3650 -newkey rsa:2048 \
+                -keyout /etc/ttyd.key -out /etc/ttyd.crt \
+                -subj /CN=ImmortalWrt \
+                -addext extendedKeyUsage=serverAuth \
+                -addext "subjectAltName=$TTYD_SAN" >>"$LOGFILE" 2>&1
+        fi
+    fi
+    if [ -s /etc/ttyd.crt ] && [ -s /etc/ttyd.key ]; then
+        chmod 600 /etc/ttyd.key
+        uci set ttyd.@ttyd[0].ssl='1'
+        uci set ttyd.@ttyd[0].ssl_cert='/etc/ttyd.crt'
+        uci set ttyd.@ttyd[0].ssl_key='/etc/ttyd.key'
+        echo "ttyd https enabled (ssl=1, cert=/etc/ttyd.crt)" >> "$LOGFILE"
+    else
+        echo "ttyd https skipped: cert not generated (px5g missing?)" >> "$LOGFILE"
+    fi
+    uci commit ttyd
+    [ -x /etc/init.d/ttyd ] && /etc/init.d/ttyd restart >>"$LOGFILE" 2>&1
+fi
 
 # 设置所有网口可连接 SSH
 uci set dropbear.@dropbear[0].Interface=''

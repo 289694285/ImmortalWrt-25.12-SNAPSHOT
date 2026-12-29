@@ -132,6 +132,15 @@ else
   echo "HTTPS:000 0"
 fi
 
+sec ttyd_tls
+echo "TTYD_SSL:$(uci -q get ttyd.@ttyd[0].ssl 2>&1)"
+echo "TTYD_CERT:$(uci -q get ttyd.@ttyd[0].ssl_cert 2>&1) KEY:$(uci -q get ttyd.@ttyd[0].ssl_key 2>&1)"
+ls -l /etc/ttyd.crt /etc/ttyd.key 2>&1 | tr '\n' ' '
+echo
+echo "TTYD_HTTPS:$(curl -sk -m 8 -o /tmp/smoke_ttyd.html -w '%{http_code} %{size_download}' https://127.0.0.1:7681/ 2>&1)"
+head -c 100 /tmp/smoke_ttyd.html 2>&1
+echo
+
 sec luci_ubus_login
 curl -sk -m 10 -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":""}]}' \

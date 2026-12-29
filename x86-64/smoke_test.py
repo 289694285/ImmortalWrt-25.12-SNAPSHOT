@@ -665,6 +665,20 @@ def analyze(sec, args):
     else:
         add(WARN, "Web 页面（http://127.0.0.1/）", f"HTTP {root_code}")
 
+    # ---- LuCI 内嵌网页终端 ttyd 的 HTTPS（强制 HTTPS 后避免 iframe 混合内容被浏览器拦截）----
+    if has_init("ttyd"):
+        ttyd_txt = sec.get("ttyd_tls", "")
+        m_ts = re.search(r"^TTYD_SSL:(\S*)", ttyd_txt, re.M)
+        ttyd_ssl = m_ts.group(1) if m_ts else ""
+        m_th = re.search(r"^TTYD_HTTPS:(\d+)\s+(\d+)", ttyd_txt, re.M)
+        th_code = int(m_th.group(1)) if m_th else None
+        th_size = int(m_th.group(2)) if m_th else 0
+        if ttyd_ssl == "1" and th_code in ok_codes and th_size > 0:
+            add(PASS, "ttyd HTTPS（7681，供 LuCI 内嵌终端使用）", f"ssl=1，HTTPS {th_code}，{th_size} 字节")
+        else:
+            add(FAIL, "ttyd HTTPS（7681，供 LuCI 内嵌终端使用）",
+                f"ssl={ttyd_ssl!r}，HTTPS {th_code}，{th_size} 字节；{ttyd_txt[:200]!r}")
+
     ubus_txt = sec.get("luci_ubus_login", "")
     if "ubus_rpc_session" in ubus_txt:
         add(PASS, "LuCI 登录接口（https://127.0.0.1/ubus，root 空密码）", "已获取会话 token")
