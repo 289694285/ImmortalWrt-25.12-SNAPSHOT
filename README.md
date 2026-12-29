@@ -121,10 +121,10 @@ PACKAGES.md                        # 软件包说明
 
 仓库内另有 **Build OpenWrt 25.12.7 x86-64** 工作流（`.github/workflows/build-x86-64-openwrt-25.12.7.yml`），使用官方镜像 `openwrt/imagebuilder:x86-64-25.12.7`，复用同一套 `files/`（含 `99-custom.sh` 首次启动初始化）、`shell/apk-custom-packages.sh` 插件列表与 QEMU 冒烟测试脚本。
 
-- 参数与 **Build 25.12.x x86-64** 相同（无 `luci_version`，固定为 `25.12.7`）：`custom_router_ip`、`profile`（1G~30G）、`enable_store`、`include_docker`、`enable_pppoe` 等；
-- 产物发布到独立 Release 标签 **`Autobuild-openwrt-25.12.7-x86-64`**，文件名形如 `openwrt-25.12.7-x86-64-generic-squashfs-combined-efi-runN-20G.img.gz`，不会覆盖 ImmortalWrt 的 `Autobuild-x86-64`；
-- 与 ImmortalWrt 版本的差异：官方 OpenWrt 源没有 `luci-i18n-diskman-zh-cn`，构建脚本不安装它；HTTPS 自签证书使用官方默认的 `px5g-mbedtls` + `libustream-mbedtls`（`99-custom.sh` 已兼容 `px5g-mbedtls` 逐条写入 SAN 的参数格式）；
-- 同样会校验 manifest 中 `uhttpd` ≥ `2026.11.05~93b05e0b`，并自动执行 QEMU 启动 + 冒烟探测（报告在 Actions 的 `smoke-test-openwrt-25.12.7-runN` artifact 中）。
+- 参数：`custom_router_ip`、**`openwrt_version`（字符串，默认 `25.12.7`，官方发布新版本时直接填新版本号即可，例如 `25.12.8`）**、`profile`（1G~30G）、`enable_store`、`include_docker`、`enable_pppoe` 等；无 `luci_version`（官方镜像版本由 `openwrt_version` 决定，LuCI 随该版本镜像自带）；
+- 构建镜像固定为 `openwrt/imagebuilder:x86-64-<openwrt_version>`；产物发布到 Release 标签 **`Autobuild-openwrt-<openwrt_version>-x86-64`**（如 `Autobuild-openwrt-25.12.7-x86-64`），文件名形如 `openwrt-25.12.7-x86-64-generic-squashfs-combined-efi-runN-20G.img.gz`，不会覆盖 ImmortalWrt 的 `Autobuild-x86-64`；
+- 与 ImmortalWrt 版本的差异：官方源没有 `luci-i18n-diskman-zh-cn`，构建脚本不安装它；由于官方 ImageBuilder 传入 `PACKAGES` 会覆盖默认包，`x86-64/build-openwrt25.sh` 显式安装 `luci luci-light luci-ssl uhttpd uhttpd-mod-ubus libustream-mbedtls px5g-mbedtls`；第三方仓库（`wukongdaily/apk` 的 run/x86，含 argon 主题等）始终会被准备，不依赖是否启用第三方插件；HTTPS 自签证书使用官方默认的 `px5g-mbedtls`（`99-custom.sh` 已兼容其逐条写入 SAN 的参数格式）；
+- 同样会校验 manifest 中 `uhttpd` ≥ `2026.11.05~93b05e0b`，并自动执行 QEMU 启动 + 冒烟探测（报告在 Actions 的 `smoke-test-openwrt-<版本>-runN` artifact 中）。
 
 ### 8. 升级 Lucky Wanji / 调整软件包
 
