@@ -59,9 +59,9 @@ download_custom_apk() {
     cp -v "$dst" "$TARGET_DIR"/
 }
 
-download_custom_apk "luci-app-homelab-1.0-r8.apk" \
-  "https://github.com/289694285/luci-app-homelab/releases/download/1.0-r8/luci-app-homelab-1.0-r8.apk" \
-  "c203fa9aac89949272d3b8b3982a7eaaaf222bff0d59c57acddcd34283a6c711" || exit 1
+download_custom_apk "luci-app-homelab-1.0-r9.apk" \
+  "https://github.com/289694285/luci-app-homelab/releases/download/1.0-r9/luci-app-homelab-1.0-r9.apk" \
+  "2029727d5dcf4e51230b2b8e7245b5ebc00e83f310f9eb88a07f83db9c01f658" || exit 1
 
 download_custom_apk "luci-app-bing-wallpaper-2.0-r5.apk" \
   "https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk" \
@@ -175,7 +175,7 @@ download_custom_apk "taskd-1.0.3-r2.apk" \
   "$ISTORE_APK_BASE/taskd-1.0.3-r2.apk" \
   "0283c9702d737e75241a8465a3bce32196d35cc4e7e349e1df0c4a90d126144a" "taskd" || exit 1
 
-echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r8、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6、新增 Open-Box 0.1.526、iStore 商店升级到 0.2.1-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r9、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r12、新增高级卸载 1.2.6-r1、看门狗 1.0.6、新增 Open-Box 0.1.526、iStore 商店升级到 0.2.1-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 
 # 11. 兼容修复：ImageBuilder 内置的 apk-tools 3.0.5 在 mkndx 解析 v2(gzip tar) 格式的 APK 时会段错误(rc=139)，
 #    导致 packages.adb 无法生成、所有第三方包报 "no such package"。
