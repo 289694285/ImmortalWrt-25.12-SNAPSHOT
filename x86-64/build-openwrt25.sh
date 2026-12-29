@@ -23,27 +23,24 @@ EOF
 echo "cat pppoe-settings"
 cat /builder/files/etc/config/pppoe-settings
 
-if [ -z "$CUSTOM_PACKAGES" ]; then
-  echo "⚪️ 未选择 任何第三方软件包"
-else
-  # ============= 同步第三方插件库==============
-  # 同步第三方软件仓库run/apk
-  echo "🔄 正在同步第三方软件仓库 Cloning run file repo..."
-  git clone --depth=1 https://github.com/wukongdaily/apk.git /tmp/store-apk-repo
+# ============= 同步第三方插件库（始终执行）==============
+# 说明：即使 shell/apk-custom-packages.sh 中第三方插件全部注释，默认主题 argon / argon-config
+# 等“非官方源”包仍然来自该仓库；官方 OpenWrt 源中并没有这些包，因此这里必须始终准备 packages/。
+echo "🔄 正在同步第三方软件仓库 Cloning run file repo..."
+git clone --depth=1 https://github.com/wukongdaily/apk.git /tmp/store-apk-repo
 
-  # 拷贝 run/x86 下所有 run 文件和apk文件 到 extra-packages 目录
-  mkdir -p /builder/extra-packages
-  cp -r /tmp/store-apk-repo/run/x86/* /builder/extra-packages/
+# 拷贝 run/x86 下所有 run 文件和apk文件 到 extra-packages 目录
+mkdir -p /builder/extra-packages
+cp -r /tmp/store-apk-repo/run/x86/* /builder/extra-packages/
 
-  echo "✅ Run files copied to extra-packages:"
-  # 解压并拷贝apk到packages目录
-  sh shell/apk-prepare-packages.sh
+echo "✅ Run files copied to extra-packages:"
+# 解压并拷贝apk到packages目录
+sh shell/apk-prepare-packages.sh
 # 用工作流预下载的 Lucky Wanji 3.8.1-r1 替换第三方仓库解压出的旧版 Lucky
 rm -f packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk
 cp /builder/lucky-apks/*.apk packages/
 ls -lh packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk
-  ls -lah /builder/packages/
-fi
+ls -lah /builder/packages/
 
 
 # 输出调试信息
@@ -53,6 +50,9 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') - 开始构建固件..."
 # 定义所需安装的包列表 下列插件你都可以自行删减
 PACKAGES=""
 PACKAGES="$PACKAGES curl"
+# 官方 ImageBuilder 传入 PACKAGES 时会覆盖 .config 中的默认包列表，这里必须显式带上 LuCI + uhttpd(HTTPS) 栈
+# （官方 25.12.7 默认 .config：luci / luci-light / luci-ssl / uhttpd / uhttpd-mod-ubus / libustream-mbedtls / px5g-mbedtls）
+PACKAGES="$PACKAGES luci luci-light luci-ssl uhttpd uhttpd-mod-ubus libustream-mbedtls"
 # 注：diskman 及其中文包仅存在于 ImmortalWrt 仓库，官方 OpenWrt 25.12.7 源中无此包，故不安装
 PACKAGES="$PACKAGES luci-i18n-firewall-zh-cn"
 PACKAGES="$PACKAGES luci-theme-argon"
