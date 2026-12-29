@@ -67,9 +67,9 @@ download_custom_apk "luci-app-bing-wallpaper-2.0-r5.apk" \
   "https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk" \
   "4c6903d144ec50713e8b91fd0ffc6ab5f617ea6d6faf23776694f63345c03aa5" || exit 1
 
-download_custom_apk "luci-app-obr-1.0-r12.apk" \
-  "https://github.com/289694285/luci-app-obr/releases/download/1.0-r12/luci-app-obr-1.0-r12.apk" \
-  "dd4aed683f17d93188afd15c744bbe58ee7db0253e3ffe4ae3e81fd989d17e15" || exit 1
+download_custom_apk "luci-app-obr-1.0-r14.apk" \
+  "https://github.com/289694285/luci-app-obr/releases/download/1.0-r14/luci-app-obr-1.0-r14.apk" \
+  "339420ddab7c051e368f3e9a5d5f79893f81a1ef96c307ff1a6a8fef41afdb13" || exit 1
 
 # Bandix 流量监控 0.12.12（前端 v0.12.12-r5 需匹配后端 v0.12.12）
 download_custom_apk "bandix-0.12.12-r1_x86_64.apk" \
