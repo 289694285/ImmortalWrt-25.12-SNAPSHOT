@@ -9,13 +9,16 @@ sec wait
 i=0
 while [ $i -lt 120 ]; do
   ok=1
-  for svc in nginx uwsgi quickstart dropbear homelab-agent homelab-guardian lucky rpcd; do
+  for svc in dropbear dnsmasq rpcd; do
     ubus call service list "{\"name\":\"$svc\"}" 2>/dev/null | grep -qE '"running"[[:space:]]*:[[:space:]]*true' || ok=0
   done
-  if [ -x /etc/init.d/dockerd ] && /etc/init.d/dockerd enabled 2>/dev/null; then
-    ubus call service list '{"name":"dockerd"}' 2>/dev/null | grep -qE '"running"[[:space:]]*:[[:space:]]*true' || ok=0
-  fi
-  # Web 前端（nginx+uwsgi）就绪：/cgi-bin/luci/ 必须返回非 000 的 HTTP 状态（HTTP 302 + HTTPS 均需可用）
+  # 仅对镜像内实际存在且已启用的服务做等待（插件全关时为最小系统，无 nginx/lucky/homelab 等）
+  for svc in nginx uwsgi quickstart lucky homelab-agent homelab-guardian uhttpd dockerd; do
+    if [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc enabled 2>/dev/null; then
+      ubus call service list "{\"name\":\"$svc\"}" 2>/dev/null | grep -qE '"running"[[:space:]]*:[[:space:]]*true' || ok=0
+    fi
+  done
+  # Web 就绪：HTTP 与 HTTPS 的 /cgi-bin/luci/ 都必须返回非 000 的状态码
   code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1/cgi-bin/luci/ 2>/dev/null)
   case "$code" in ""|000) ok=0 ;; esac
   code=$(curl -sk -o /dev/null -m 3 -w '%{http_code}' https://127.0.0.1/cgi-bin/luci/ 2>/dev/null)
@@ -67,6 +70,15 @@ for s in dockerd docker-data bandix lucky mosdns openbox openbox-panel homelab-a
   else
     echo "$s NOINIT"
   fi
+done
+
+# 组件探测：镜像内实际安装了哪些服务（供判定脚本按"已安装/已关闭"自适应）
+sec components
+for s in nginx uwsgi quickstart quickfile lucky homelab-agent homelab-guardian homelab-cgroup uhttpd dockerd docker-data mosdns bandix openbox openbox-panel watchdog filebrowser tasks istore ttyd; do
+  if [ -x "/etc/init.d/$s" ]; then echo "INIT:$s"; else echo "NOINIT:$s"; fi
+done
+for b in /usr/local/bin/homelab-agent /usr/sbin/mosdns /usr/bin/mosdns /usr/bin/bandix /usr/bin/open-box /opt/open-box/bin/openbox-panel /opt/open-box/bin/sing-box /opt/open-box/bin/mihomo /usr/libexec/taskd /usr/lib/lua/luci/controller/store.lua; do
+  [ -e "$b" ] && echo "BIN:$b"
 done
 
 # cgroup v2 状态（homelab-agent / homelab-guardian 依赖）
@@ -137,15 +149,25 @@ for f in /usr/share/luci/menu.d/*.json; do
 done
 
 sec binaries
-for b in /usr/bin/dockerd /usr/bin/containerd /usr/bin/runc /usr/sbin/mosdns /usr/bin/mosdns /usr/bin/bandix /usr/local/bin/homelab-agent /usr/bin/open-box /opt/open-box/bin/openbox-panel /opt/open-box/bin/sing-box /opt/open-box/bin/mihomo /usr/libexec/taskd /usr/share/watchdog/watchdog /usr/libexec/istore /usr/lib/lua/luci/controller/store.lua /sbin/mkfs.ext4 /usr/sbin/mkfs.ext4; do
+for b in /usr/bin/dockerd /usr/bin/containerd /usr/bin/runc /usr/sbin/mosdns /usr/bin/mosdns /usr/bin/bandix /usr/local/bin/homelab-agent /usr/bin/open-box /opt/open-box/bin/openbox-panel /opt/open-box/bin/sing-box /opt/open-box/bin/mihomo /usr/libexec/taskd /usr/share/watchdog/watchdog /usr/libexec/istore /usr/lib/lua/luci/controller/store.lua /sbin/mkfs.ext4 /usr/sbin/mkfs.ext4 /usr/sbin/uhttpd /usr/sbin/px5g; do
   if [ -e "$b" ]; then ls -l "$b" 2>&1 | awk '{print $1, $5, $NF}'; else echo "MISSING:$b"; fi
 done
 
 sec ver
-MOSD_BIN=/usr/bin/mosdns
-[ -x /usr/sbin/mosdns ] && MOSD_BIN=/usr/sbin/mosdns
-"$MOSD_BIN" version 2>&1 | head -2
-if [ -x /opt/open-box/bin/sing-box ]; then /opt/open-box/bin/sing-box version 2>&1 | head -3; fi
+MOSD_BIN=""
+for p in /usr/sbin/mosdns /usr/bin/mosdns; do
+  if [ -x "$p" ]; then MOSD_BIN="$p"; break; fi
+done
+if [ -n "$MOSD_BIN" ]; then
+  "$MOSD_BIN" version 2>&1 | head -2
+else
+  echo "MOSDNS_ABSENT"
+fi
+if [ -x /opt/open-box/bin/sing-box ]; then
+  /opt/open-box/bin/sing-box version 2>&1 | head -3
+else
+  echo "SINGBOX_ABSENT"
+fi
 
 sec logread_err
 logread 2>&1 | grep -iE 'segfault|crash|core dumped|out of memory|killed process' | head -20
@@ -187,12 +209,23 @@ docker ps -a 2>&1 | head -20
 sec docker_run
 rm -rf /tmp/smoke_dk /tmp/smoke_dk.tar
 mkdir -p /tmp/smoke_dk/bin /tmp/smoke_dk/lib
-if [ -x "$MOSD_BIN" ]; then cp "$MOSD_BIN" /tmp/smoke_dk/bin/mosdns 2>&1; fi
+RUN_KIND="none"
+if [ -n "$MOSD_BIN" ] && [ -x "$MOSD_BIN" ]; then
+  cp "$MOSD_BIN" /tmp/smoke_dk/bin/mosdns 2>&1
+  RUN_KIND="mosdns"
+elif [ -x /bin/busybox ]; then
+  cp /bin/busybox /tmp/smoke_dk/bin/busybox 2>&1
+  RUN_KIND="busybox"
+fi
 if [ -e /lib/ld-musl-x86_64.so.1 ]; then cp -L /lib/ld-musl-x86_64.so.1 /tmp/smoke_dk/lib/ 2>&1; fi
 if [ -e /lib/libc.so ]; then cp -L /lib/libc.so /tmp/smoke_dk/lib/ 2>&1; fi
 tar -C /tmp/smoke_dk -cf /tmp/smoke_dk.tar . 2>&1
-docker import /tmp/smoke_dk.tar smoketest/mosdns:local 2>&1
-docker run --rm --network none smoketest/mosdns:local /bin/mosdns version 2>&1
+docker import /tmp/smoke_dk.tar smoketest/probe:local 2>&1
+if [ "$RUN_KIND" = "mosdns" ]; then
+  docker run --rm --network none smoketest/probe:local /bin/mosdns version 2>&1
+else
+  docker run --rm --network none smoketest/probe:local /bin/busybox echo SMOKE_DOCKER_OK 2>&1
+fi
 
 sec end
 echo SMOKE_PROBE_DONE

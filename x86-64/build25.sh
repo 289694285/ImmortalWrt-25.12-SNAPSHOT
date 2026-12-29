@@ -60,6 +60,8 @@ PACKAGES="$PACKAGES luci-i18n-argon-config-zh-cn"
 PACKAGES="$PACKAGES luci-i18n-package-manager-zh-cn"
 PACKAGES="$PACKAGES luci-i18n-ttyd-zh-cn"
 PACKAGES="$PACKAGES openssh-sftp-server"
+# 默认 uhttpd 栈启用 HTTPS 所需：自签证书生成器 px5g + OpenSSL ustream（uhttpd init 检测到即自动生成证书）
+PACKAGES="$PACKAGES px5g-openssl libustream-openssl"
 
 # 文件管理器
 PACKAGES="$PACKAGES luci-i18n-filemanager-zh-cn"

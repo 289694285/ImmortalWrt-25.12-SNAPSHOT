@@ -392,11 +392,50 @@ def service_running(svcs, name):
     return any(isinstance(i, dict) and i.get("running") for i in insts.values())
 
 
+def load_enabled_packages():
+    """解析仓库 shell/apk-custom-packages.sh 中未被注释的 CUSTOM_PACKAGES 包名集合。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = [
+        os.path.join(os.getcwd(), "shell", "apk-custom-packages.sh"),
+        os.path.join(here, "shell", "apk-custom-packages.sh"),
+        os.path.join(os.path.dirname(here), "shell", "apk-custom-packages.sh"),
+        os.path.join(os.getcwd(), "..", "shell", "apk-custom-packages.sh"),
+    ]
+    path = next((p for p in cands if os.path.exists(p)), None)
+    pkgs = set()
+    if path:
+        try:
+            for line in open(path, encoding="utf-8", errors="replace"):
+                s = line.strip()
+                if s.startswith("#") or not s.startswith("CUSTOM_PACKAGES="):
+                    continue
+                val = s.split("=", 1)[1].replace('"', "").replace("$CUSTOM_PACKAGES", "")
+                pkgs.update(val.split())
+        except Exception:
+            pass
+    return pkgs
+
+
 # --------------------------------------------------------------------------- #
 # 判定
 # --------------------------------------------------------------------------- #
 def analyze(sec, args):
     expect_gib = int(re.sub(r"[^0-9]", "", args.profile) or "1")
+
+    # ---- 组件探测（镜像实际安装情况，用于按"已安装/已关闭"自适应判定）----
+    comp_txt = sec.get("components", "")
+    inits = set(re.findall(r"^INIT:(\S+)", comp_txt, re.M)) if "INIT:" in comp_txt else None
+
+    def has_init(name):
+        """镜像内是否存在该服务的 init 脚本；旧版探测日志无 components 段时按全部存在处理。"""
+        return True if inits is None else name in inits
+
+    enabled_pkgs = load_enabled_packages()
+
+    def want(pkg):
+        return True if inits is None else pkg in enabled_pkgs
+
+    nginx_stack = has_init("nginx")
 
     # ---- 系统启动 ----
     sys_txt = sec.get("sys", "")
@@ -468,9 +507,15 @@ def analyze(sec, args):
     except Exception as e:
         add(FAIL, "服务状态（ubus service list）", f"JSON 解析失败: {e}; 原始输出: {svc_txt[:120]}")
     if svcs:
-        # 真正需要开机常驻的核心服务（Web 栈是 nginx + uwsgi + quickstart，不是 uhttpd）
-        hard = ["dropbear", "dnsmasq", "nginx", "uwsgi", "quickstart", "lucky",
-                "homelab-agent", "homelab-guardian"]
+        # 基础常驻服务必查；其余 Web/插件相关服务仅在镜像实际安装了 init 脚本时才要求运行
+        # （nginx+uwsgi+quickstart 与 uhttpd 两套 Web 栈二选一）
+        hard = ["dropbear", "dnsmasq"]
+        for s in ("nginx", "uwsgi", "quickstart", "lucky",
+                  "homelab-agent", "homelab-guardian"):
+            if has_init(s):
+                hard.append(s)
+        if has_init("uhttpd") and not nginx_stack:
+            hard.append("uhttpd")
         if args.with_docker == "yes":
             hard.append("dockerd")
         ok_running, bad_running, bad_missing = [], [], []
@@ -493,7 +538,7 @@ def analyze(sec, args):
         else:
             add(PASS, "核心/第三方服务运行状态", "全部运行中: " + ", ".join(ok_running))
 
-        soft = ["openbox-panel", "ttyd", "rpcd", "quickfile"]
+        soft = [s for s in ("openbox-panel", "ttyd", "rpcd", "quickfile") if has_init(s) or s == "rpcd"]
         soft_ok, soft_bad, soft_missing = [], [], []
         for s in soft:
             st = service_running(svcs, s)
@@ -520,10 +565,15 @@ def analyze(sec, args):
         ]
         od = []
         for name, why in ondemand:
+            if not has_init(name):
+                continue
             st = service_running(svcs, name)
             state = "运行中" if st is True else ("未运行" if st is False else "未注册")
             od.append(f"{name}={state}（{why}）")
-        add(INFO, "默认关闭/按需启用的第三方服务", "；".join(od))
+        if od:
+            add(INFO, "默认关闭/按需启用的第三方服务", "；".join(od))
+        else:
+            add(INFO, "默认关闭/按需启用的第三方服务", "未安装相关插件（已在 shell/apk-custom-packages.sh 中关闭）")
 
     # ---- 开机自启 ----
     init_states = {}
@@ -531,25 +581,30 @@ def analyze(sec, args):
         parts = line.split()
         if len(parts) == 2:
             init_states[parts[0]] = parts[1]
-    hard_enable = ["bandix", "lucky", "mosdns", "openbox", "tasks", "homelab-cgroup",
-                   "homelab-agent", "homelab-guardian", "dropbear", "dnsmasq",
-                   "nginx", "uwsgi", "quickstart"]
+    hard_enable = ["dropbear", "dnsmasq"]
     if args.with_docker == "yes":
         hard_enable += ["dockerd", "docker-data"]
+    for s in ("bandix", "lucky", "mosdns", "openbox", "tasks", "homelab-cgroup",
+              "homelab-agent", "homelab-guardian", "nginx", "uwsgi", "quickstart"):
+        if init_states.get(s) not in (None, "NOINIT"):
+            hard_enable.append(s)
+    if not nginx_stack and "uhttpd" not in hard_enable and init_states.get("uhttpd") not in (None, "NOINIT"):
+        hard_enable.append("uhttpd")
     not_enabled = [s for s in hard_enable if init_states.get(s) != "ENABLED"]
     if not_enabled:
         add(FAIL, "开机自启（/etc/init.d/* enabled）",
             ", ".join(f"{s}={init_states.get(s, '?')}" for s in not_enabled))
     else:
         add(PASS, "开机自启（/etc/init.d/* enabled）", f"{len(hard_enable)} 项全部 ENABLED")
-    soft_enable = ["openbox-panel", "homelab-guardian", "istore", "filebrowser", "ttyd", "watchdog"]
+    soft_enable = [s for s in ["openbox-panel", "istore", "filebrowser", "ttyd", "watchdog"]
+                   if init_states.get(s) not in (None, "NOINIT")]
     soft_not = [s for s in soft_enable if init_states.get(s) != "ENABLED"]
     if soft_not:
         add(WARN, "其余服务自启", ", ".join(f"{s}={init_states.get(s, '?')}" for s in soft_not))
-    else:
+    elif soft_enable:
         add(INFO, "其余服务自启", "全部 ENABLED: " + ", ".join(soft_enable))
 
-    # ---- Web / LuCI（本固件为 nginx + uwsgi + quickstart，不是 uhttpd；80 跳转 443）----
+    # ---- Web / LuCI（nginx+uwsgi 栈 或 默认 uhttpd 栈，均启用 443 与 80→443 跳转）----
     http_txt = sec.get("luci_http", "")
     ok_codes = (200, 301, 302, 303, 307, 308, 401, 403)
     redir_codes = (301, 302, 303, 307, 308)
@@ -647,14 +702,29 @@ def analyze(sec, args):
     else:
         add(WARN, "LuCI 菜单 JSON 有效性", "未采集到 menu.d 内容")
 
-    key_menus = [
-        "luci-app-homelab.json", "luci-app-bing-wallpaper.json", "luci-app-obr.json",
-        "luci-app-lucky.json", "luci-app-watchdog.json", "luci-app-bandix.json",
-        "luci-app-mosdns.json", "luci-app-openbox.json",
+    # 第三方 LuCI 菜单：仅对当前构建实际启用（且镜像内已安装对应服务/包）的应用做校验
+    comp_menus = [
+        ("luci-app-homelab.json", "homelab-agent", None),
+        ("luci-app-lucky.json", "lucky", None),
+        ("luci-app-watchdog.json", "watchdog", None),
+        ("luci-app-bandix.json", "bandix", None),
+        ("luci-app-mosdns.json", "mosdns", None),
+        ("luci-app-openbox.json", "openbox", None),
+        ("luci-app-bing-wallpaper.json", None, "luci-app-bing-wallpaper"),
+        ("luci-app-obr.json", None, "luci-app-obr"),
     ]
+    key_menus = []
+    for mf, svc, pkg in comp_menus:
+        if svc is not None:
+            if has_init(svc):
+                key_menus.append(mf)
+        elif pkg is not None and want(pkg):
+            key_menus.append(mf)
     have = {os.path.basename(f) for f in menus}
     miss_menu = [m for m in key_menus if m not in have]
-    if miss_menu:
+    if not key_menus:
+        add(INFO, "第三方 LuCI 应用菜单", "当前构建未启用第三方 LuCI 应用（shell/apk-custom-packages.sh 已全部注释），跳过校验")
+    elif miss_menu:
         add(FAIL, "第三方 LuCI 应用菜单", "缺少: " + ", ".join(miss_menu))
     else:
         add(PASS, "第三方 LuCI 应用菜单", f"{len(key_menus)} 个应用菜单全部存在")
@@ -679,42 +749,56 @@ def analyze(sec, args):
     else:
         add(WARN, "LuCI 视图文件", "未采集到视图检查结果")
 
-    # ---- 关键可执行文件 ----
+    # ---- 关键可执行文件（按实际安装的组件校验）----
     bins_txt = sec.get("binaries", "")
     missing_bins = set(re.findall(r"^MISSING:(.+)$", bins_txt, re.M))
-    req_bins = {
-        "containerd": ["/usr/bin/containerd"],
-        "bandix": ["/usr/bin/bandix"],
-        "open-box CLI": ["/usr/bin/open-box"],
-        "openbox-panel": ["/opt/open-box/bin/openbox-panel"],
-        "sing-box": ["/opt/open-box/bin/sing-box"],
-        "mihomo": ["/opt/open-box/bin/mihomo"],
-        "homelab-agent": ["/usr/local/bin/homelab-agent"],
-        "taskd": ["/usr/libexec/taskd"],
-        "iStore 控制器": ["/usr/lib/lua/luci/controller/store.lua"],
-        "mosdns": ["/usr/sbin/mosdns", "/usr/bin/mosdns"],
-    }
+    req_bins = {}
     if args.with_docker == "yes":
+        req_bins["containerd"] = ["/usr/bin/containerd"]
         req_bins["dockerd"] = ["/usr/bin/dockerd"]
+    if has_init("homelab-agent"):
+        req_bins["homelab-agent"] = ["/usr/local/bin/homelab-agent"]
+    if has_init("bandix"):
+        req_bins["bandix"] = ["/usr/bin/bandix"]
+    if has_init("openbox"):
+        req_bins["open-box CLI"] = ["/usr/bin/open-box"]
+        req_bins["openbox-panel"] = ["/opt/open-box/bin/openbox-panel"]
+        req_bins["sing-box"] = ["/opt/open-box/bin/sing-box"]
+        req_bins["mihomo"] = ["/opt/open-box/bin/mihomo"]
+    if has_init("tasks"):
+        req_bins["taskd"] = ["/usr/libexec/taskd"]
+    if has_init("mosdns"):
+        req_bins["mosdns"] = ["/usr/sbin/mosdns", "/usr/bin/mosdns"]
+    if not nginx_stack:
+        req_bins["uhttpd"] = ["/usr/sbin/uhttpd"]
+        req_bins["px5g"] = ["/usr/sbin/px5g"]
     bin_missing = [k for k, paths in req_bins.items() if all(p in missing_bins for p in paths)]
     if bin_missing:
         add(FAIL, "关键程序文件", "缺失: " + ", ".join(bin_missing))
     else:
         add(PASS, "关键程序文件", f"{len(req_bins)} 项全部存在")
+    store_installed = "/usr/lib/lua/luci/controller/store.lua" not in missing_bins
+    add(INFO, "iStore 商店", "已安装 luci-app-store（store 控制器存在）" if store_installed else "未安装 luci-app-store")
 
     # ---- 第三方二进制能否执行 ----
     ver_txt = sec.get("ver", "")
     ver_lines = [l.strip() for l in ver_txt.splitlines() if l.strip()]
-    mos_line = ver_lines[0] if ver_lines else ""
-    if re.match(r"^v?\d+\.\d+", mos_line):
-        add(PASS, "mosdns 可执行", mos_line[:90])
+    if has_init("mosdns"):
+        mos_line = next((l for l in ver_lines if l not in ("MOSDNS_ABSENT", "SINGBOX_ABSENT")), "")
+        if re.match(r"^v?\d+\.\d+", mos_line):
+            add(PASS, "mosdns 可执行", mos_line[:90])
+        else:
+            add(FAIL, "mosdns 可执行", f"`mosdns version` 输出异常: {ver_txt[:160]!r}")
     else:
-        add(FAIL, "mosdns 可执行", f"`mosdns version` 输出异常: {ver_txt[:160]!r}")
-    sb_line = next((l for l in ver_lines if "sing-box version" in l.lower()), "")
-    if sb_line:
-        add(PASS, "sing-box 可执行", sb_line[:90])
+        add(INFO, "mosdns 可执行", "未安装 mosdns（shell/apk-custom-packages.sh 中已关闭）")
+    if has_init("openbox"):
+        sb_line = next((l for l in ver_lines if "sing-box version" in l.lower()), "")
+        if sb_line:
+            add(PASS, "sing-box 可执行", sb_line[:90])
+        else:
+            add(FAIL, "sing-box 可执行", f"`sing-box version` 输出异常: {ver_txt[:160]!r}")
     else:
-        add(FAIL, "sing-box 可执行", f"`sing-box version` 输出异常: {ver_txt[:160]!r}")
+        add(INFO, "sing-box 可执行", "未安装 Open-Box / sing-box（shell/apk-custom-packages.sh 中已关闭）")
 
     # ---- cgroup v2（homelab-agent / homelab-guardian 的资源限制依赖）----
     cg = sec.get("cgroup", "")
@@ -724,7 +808,10 @@ def analyze(sec, args):
     sub = m_sub.group(1).split() if m_sub else []
     need_cg = ["cpu", "memory", "pids"]
     miss_cg = sorted(set([c for c in need_cg if c not in ctrl] + [c for c in need_cg if c not in sub]))
-    if miss_cg:
+    if not has_init("homelab-cgroup"):
+        add(INFO, "cgroup v2 控制器（homelab-agent/guardian 依赖）",
+            f"未安装 HomeLab，跳过校验（controllers={' '.join(ctrl) or '空'}；subtree_control={' '.join(sub) or '空'}）")
+    elif miss_cg:
         add(FAIL, "cgroup v2 控制器（homelab-agent/guardian 依赖）",
             f"controllers={' '.join(ctrl) or '空'}；subtree_control={' '.join(sub) or '空'}；缺少: {', '.join(miss_cg)}")
     else:
@@ -763,6 +850,8 @@ def analyze(sec, args):
         dr_ver = re.search(r"^v?\d+\.\d+[\w.\-]*\s*$", dr, re.M)
         if dr_err:
             add(FAIL, "Docker 运行容器（import + run，离线）", f"输出异常: {dr[-260:]!r}")
+        elif "SMOKE_DOCKER_OK" in dr:
+            add(PASS, "Docker 运行容器（import + run，离线）", "容器内 busybox 输出 SMOKE_DOCKER_OK")
         elif dr_ver:
             add(PASS, "Docker 运行容器（import + run，离线）", f"容器内 mosdns 输出: {dr_ver.group(0).strip()[:90]}")
         else:
@@ -780,8 +869,14 @@ def analyze(sec, args):
     log_err = sec.get("logread_err", "").strip()
     if log_err:
         lines = [l for l in log_err.splitlines() if l.strip()]
-        bad = [l for l in lines if not re.search(r"uhttpd", l, re.I)]
-        uhttpd_only = [l for l in lines if re.search(r"uhttpd", l, re.I)]
+        if nginx_stack:
+            # nginx 栈下 uhttpd 已停用，其残留报错行降级为 INFO
+            bad = [l for l in lines if not re.search(r"uhttpd", l, re.I)]
+            uhttpd_only = [l for l in lines if re.search(r"uhttpd", l, re.I)]
+        else:
+            # uhttpd 栈下 uhttpd 是 Web 服务本体，其异常必须计入 FAIL
+            bad = lines
+            uhttpd_only = []
         if bad:
             add(FAIL, "系统日志无进程崩溃", " | ".join(bad)[:300])
         else:

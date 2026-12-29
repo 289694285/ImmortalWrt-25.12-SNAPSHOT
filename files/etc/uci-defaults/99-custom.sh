@@ -128,7 +128,7 @@ elif [ "$count" -gt 1 ]; then
 fi
 
 # 设置所有网口可访问网页终端
-uci delete ttyd.@ttyd[0].interface
+[ -f /etc/config/ttyd ] && uci delete ttyd.@ttyd[0].interface
 
 # 设置所有网口可连接 SSH
 uci set dropbear.@dropbear[0].Interface=''
@@ -147,14 +147,23 @@ if [ -f /usr/lib/lua/luci/controller/advancedplus.lua ]; then
     echo "fix ttyd show msg: /usb/bin/zsh: not found" >>$LOGFILE
 fi
 
-# 只有安装了 luci-app-quickfile 才执行
-if [ -f /usr/bin/quickfile ]; then
+# Web 栈处理：
+#  - 若镜像包含 nginx 且存在 conf.d/*.locations（由 quickfile/quickstart 等插件带入），
+#    由 nginx 提供 443（自签证书）+ 80 端口 302 跳转到 HTTPS，并停用 uhttpd；
+#  - 否则使用 ImmortalWrt 默认的 uhttpd 栈：保留 uhttpd，开启 443（px5g 自签证书）
+#    与 redirect_https（80 自动跳转 HTTPS）。
+NGINX_STACK=0
+if [ -x /etc/init.d/nginx ] && ls /etc/nginx/conf.d/*.locations >/dev/null 2>&1; then
+    NGINX_STACK=1
+fi
+echo "Web stack: nginx=$NGINX_STACK" >> "$LOGFILE"
+
+if [ "$NGINX_STACK" = "1" ]; then
     uci set nginx.global.uci_enable='true'
     uci del nginx._lan 2>/dev/null
     uci del nginx._redirect2ssl 2>/dev/null
 
     # 443 提供 LuCI（自签证书自动生成），80 统一 302 跳转到 HTTPS
-    # （uhttpd 已停用，原 redirect_https / HTTP→HTTPS 重定向功能由 nginx 接管）
     uci add nginx server
     uci rename nginx.@server[-1]='_lan'
 
@@ -178,6 +187,19 @@ if [ -f /usr/bin/quickfile ]; then
 
     uci commit nginx
     echo "fix quickfile nginx config (https + http->https redirect)" >>$LOGFILE
+else
+    # uhttpd 栈（未安装 quickfile 等插件时）：保留 uhttpd 并开启 HTTPS + 跳转
+    if [ -x /etc/init.d/uhttpd ]; then
+        uci set uhttpd.main.redirect_https='1'
+        if ! uci -q get uhttpd.main.listen_https >/dev/null 2>&1; then
+            uci add_list uhttpd.main.listen_https='0.0.0.0:443'
+            uci add_list uhttpd.main.listen_https='[::]:443'
+        fi
+        uci set uhttpd.main.cert='/etc/uhttpd.crt'
+        uci set uhttpd.main.key='/etc/uhttpd.key'
+        uci commit uhttpd
+        echo "uhttpd stack: enabled https 443 + redirect_https (http->https)" >> "$LOGFILE"
+    fi
 fi
 
 # 若安装了dockerd 则设置docker的防火墙规则
@@ -230,21 +252,23 @@ else
     echo "未检测到 Docker，跳过防火墙配置。"
 fi
 
-# 本固件 Web 服务由 nginx + uwsgi + quickstart 提供。
-# uhttpd 的 init 脚本注册了 procd 触发器（reload / acme.renew / interface up 等会直接执行
-# /etc/init.d/uhttpd start|reload），仅 disable（删除 rc.d 链接）无法阻止其开机后被拉起并抢占
-# 80 端口（导致 nginx crash loop），因此把 init 脚本改名彻底禁用，并清理残留实例。
-if [ -x /etc/init.d/uhttpd ]; then
-    /etc/init.d/uhttpd stop 2>/dev/null
-    /etc/init.d/uhttpd disable 2>/dev/null
+# 仅 nginx 栈需要停用 uhttpd：uhttpd 的 init 脚本注册了 procd 触发器（reload / acme.renew /
+# interface up 等会直接执行 /etc/init.d/uhttpd start|reload），仅 disable（删 rc.d 链接）
+# 无法阻止其被拉起并抢占 80 端口（导致 nginx crash loop），因此改名彻底禁用并清理残留实例。
+# 若镜像本身是默认 uhttpd 栈（未装 nginx），则必须保留 uhttpd 作为 Web 服务。
+if [ "$NGINX_STACK" = "1" ]; then
+    if [ -x /etc/init.d/uhttpd ]; then
+        /etc/init.d/uhttpd stop 2>/dev/null
+        /etc/init.d/uhttpd disable 2>/dev/null
+    fi
+    rm -f /etc/rc.d/S*uhttpd /etc/rc.d/K*uhttpd
+    if [ -f /etc/init.d/uhttpd ]; then
+        mv -f /etc/init.d/uhttpd /etc/init.d/uhttpd.disabled
+        echo "uhttpd init script renamed to uhttpd.disabled (web served by nginx+uwsgi+quickstart)" >> "$LOGFILE"
+    fi
+    ubus call service delete '{"name":"uhttpd"}' >/dev/null 2>&1
+    for p in $(pidof uhttpd 2>/dev/null); do kill "$p" 2>/dev/null; done
 fi
-rm -f /etc/rc.d/S*uhttpd /etc/rc.d/K*uhttpd
-if [ -f /etc/init.d/uhttpd ]; then
-    mv -f /etc/init.d/uhttpd /etc/init.d/uhttpd.disabled
-    echo "uhttpd init script renamed to uhttpd.disabled (web served by nginx+uwsgi+quickstart)" >> "$LOGFILE"
-fi
-ubus call service delete '{"name":"uhttpd"}' >/dev/null 2>&1
-for p in $(pidof uhttpd 2>/dev/null); do kill "$p" 2>/dev/null; done
 
 # 为 Docker 数据目录 /opt/docker 准备独立 ext4 文件系统（overlay 根文件系统上不能再叠 overlay）
 if command -v dockerd >/dev/null 2>&1 && [ -x /etc/init.d/docker-data ]; then
