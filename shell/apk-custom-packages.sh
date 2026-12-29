@@ -18,6 +18,10 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-uninstall"
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES open-box"
 # 新增网络共享 Samba4（SMB/CIFS 文件共享，含 samba4-server、samba4-utils、LuCI 界面与中文语言包）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES samba4-server samba4-utils luci-app-samba4 luci-i18n-samba4-zh-cn"
+# 定时限速 eqosplus（1.3.0，按 IP/MAC 限制设备上传/下载速率，支持起控/停控时间与星期；Lua 界面依赖 luci-compat）
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-compat luci-app-eqosplus luci-i18n-eqosplus-zh-cn"
+# 上网时间控制 timecontrol（3.2.4，nftables 版，按 IP/MAC + 起止时间 + 星期黑白名单管控联网）
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-timecontrol luci-i18n-timecontrol-zh-cn"
 
 # 首页和网络向导(注意此插件依赖于istore商店 若集成它 则连同集成了istore商店)
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-quickstart-zh-cn"
