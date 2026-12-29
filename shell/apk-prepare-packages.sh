@@ -59,9 +59,9 @@ download_custom_apk() {
     cp -v "$dst" "$TARGET_DIR"/
 }
 
-download_custom_apk "luci-app-homelab-1.0-r9.apk" \
-  "https://github.com/289694285/luci-app-homelab/releases/download/1.0-r9/luci-app-homelab-1.0-r9.apk" \
-  "2029727d5dcf4e51230b2b8e7245b5ebc00e83f310f9eb88a07f83db9c01f658" || exit 1
+download_custom_apk "luci-app-homelab-1.0-r10.apk" \
+  "https://github.com/289694285/luci-app-homelab/releases/download/1.0-r10/luci-app-homelab-1.0-r10.apk" \
+  "ffb898e55e435dc0c13e83573227efc4e258e3440200b80b006bc656120a644e" || exit 1
 
 download_custom_apk "luci-app-bing-wallpaper-2.0-r5.apk" \
   "https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk" \
