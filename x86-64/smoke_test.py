@@ -732,6 +732,16 @@ def analyze(sec, args):
             add(FAIL, "HomeLab 控制台（/hl 与 /api/v1/health）",
                 f"/hl={hp_code}/{hp_size}，dist={'ok' if m_hdist else 'missing'}，"
                 f"auth={'ok' if m_hauth else 'missing'}，locations={hloc}，health={health[:100]!r}")
+        m_hpw = re.search(r"^HL_INITPASS:(.*)$", chl_txt, re.M)
+        m_hlogin = re.search(r"^HL_LOGIN:(.*)$", chl_txt, re.M)
+        hpw = m_hpw.group(1).strip() if m_hpw else ""
+        hlogin = m_hlogin.group(1).strip() if m_hlogin else ""
+        if hpw == "password" and re.search(r'"ok"\s*:\s*true', hlogin):
+            add(PASS, "HomeLab 默认初始密码（password）",
+                f"initial-password.txt=password，/api/v1/auth/login 返回 {hlogin[:90]}")
+        else:
+            add(FAIL, "HomeLab 默认初始密码（password）",
+                f"initial-password.txt={hpw!r}，login={hlogin[:140]!r}")
 
     ubus_txt = sec.get("luci_ubus_login", "")
     if "ubus_rpc_session" in ubus_txt:
