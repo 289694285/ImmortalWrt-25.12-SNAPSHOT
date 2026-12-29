@@ -141,10 +141,10 @@ jobs:
           -v "${{ github.workspace }}/x86-64/build-openwrt25.sh:/builder/build.sh" \
           -v "${{ github.workspace }}/lucky-apks:/builder/lucky-apks" \
           -e PROFILE=$ROOTFS_SIZE \
-          -e INCLUDE_DOCKER=$include_dockera \
+          -e INCLUDE_DOCKER=$include_docker \
           -e ENABLE_PPPOE=${{ inputs.enable_pppoe }} \
-          -e PPPOE_ACCOUNT=${{ inputs.ppoe_ccount }} \
-          -e PPPOE_PASSWORD=${{ inputs.。pppoe_password }} \
+          -e PPPOE_ACCOUNT=${{ inputs.pppoe_account }} \
+          -e PPPOE_PASSWORD=${{ inputs.pppoe_password }} \
           "$IMB_IMAGE" /bin/bash /builder/build.sh
     - name: Verify security fixes
       run: |
