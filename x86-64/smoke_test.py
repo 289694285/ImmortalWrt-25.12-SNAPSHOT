@@ -686,6 +686,52 @@ def analyze(sec, args):
         else:
             add(FAIL, "ttyd HTTPS（7681，供 LuCI 内嵌终端使用）",
                 f"ssl={ttyd_ssl!r}，HTTPS {th_code}，{th_size} 字节；{ttyd_txt[:200]!r}")
+        m_thl = re.search(r"^TTYD_HTTPS_LAN:(\d+)\s+(\d+)", ttyd_txt, re.M)
+        if lanip:
+            thl_code = int(m_thl.group(1)) if m_thl else None
+            thl_size = int(m_thl.group(2)) if m_thl else 0
+            if thl_code in ok_codes and thl_size > 0:
+                add(PASS, f"ttyd 局域网访问（https://{lanip}:7681/）", f"HTTPS {thl_code}，{thl_size} 字节")
+            else:
+                add(FAIL, f"ttyd 局域网访问（https://{lanip}:7681/）", f"HTTPS {thl_code}，{thl_size} 字节")
+
+    # ---- 统一 LAN 证书（含 IP SAN、被系统信任）与 HomeLab 控制台 ----
+    chl_txt = sec.get("cert_hl", "")
+    m_lc = re.search(r"^LAN_CERT:(\S+)", chl_txt, re.M)
+    m_sl = re.search(r"^STRICT_LUCI:(\d+)", chl_txt, re.M)
+    m_st = re.search(r"^STRICT_TTYD:(\d+)", chl_txt, re.M)
+    strict_luci = int(m_sl.group(1)) if m_sl else None
+    strict_ttyd = int(m_st.group(1)) if m_st else None
+    if m_lc and strict_luci in ok_codes and (not has_init("ttyd") or strict_ttyd in ok_codes):
+        detail = f"证书已写入系统信任目录，严格校验 LuCI={strict_luci}"
+        if has_init("ttyd"):
+            detail += f"，ttyd={strict_ttyd}"
+        add(PASS, "LAN 证书 SAN/信任（文件管理等 Go 后端 TLS 校验依赖）", detail)
+    elif m_lc:
+        add(FAIL, "LAN 证书 SAN/信任（文件管理等 Go 后端 TLS 校验依赖）",
+            f"严格校验 LuCI={strict_luci}，ttyd={strict_ttyd}；{chl_txt[:200]!r}")
+    else:
+        add(WARN, "LAN 证书 SAN/信任", "未采集到 /etc/ssl/certs/lan-selfsigned.crt")
+
+    if has_init("homelab-agent") and has_init("nginx"):
+        m_hp = re.search(r"^HL_PAGE:(\d+)\s+(\d+)", chl_txt, re.M)
+        hp_code = int(m_hp.group(1)) if m_hp else None
+        hp_size = int(m_hp.group(2)) if m_hp else 0
+        m_hloc = re.search(r"^HL_LOCATIONS:(\d+)", chl_txt, re.M)
+        hloc = int(m_hloc.group(1)) if m_hloc else 0
+        m_hdist = re.search(r"^HL_DIST:.*index\.html", chl_txt, re.M)
+        m_hauth = re.search(r"^HL_AUTH:.*auth\.json", chl_txt, re.M)
+        m_hh = re.search(r"^HL_HEALTH:(.*)$", chl_txt, re.M)
+        health = m_hh.group(1).strip() if m_hh else ""
+        hl_ok = (hp_code in ok_codes and hp_size > 0 and hloc > 0 and m_hdist and m_hauth
+                 and re.search(r'"ok"\s*:\s*true', health))
+        if hl_ok:
+            add(PASS, "HomeLab 控制台（/hl 与 /api/v1/health）",
+                f"/hl HTTPS {hp_code}（{hp_size} 字节），locations {hloc} 处代理，health {health[:80]}")
+        else:
+            add(FAIL, "HomeLab 控制台（/hl 与 /api/v1/health）",
+                f"/hl={hp_code}/{hp_size}，dist={'ok' if m_hdist else 'missing'}，"
+                f"auth={'ok' if m_hauth else 'missing'}，locations={hloc}，health={health[:100]!r}")
 
     ubus_txt = sec.get("luci_ubus_login", "")
     if "ubus_rpc_session" in ubus_txt:
