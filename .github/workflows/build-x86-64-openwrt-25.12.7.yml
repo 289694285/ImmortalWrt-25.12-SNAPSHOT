@@ -6,6 +6,11 @@ on:
         description: "请设置路由器的管理地址(仅对多网口路由器有效) 格式:192.168.x.1 或 10.x.x.1"
         required: true
         default: "192.168.100.1"
+      openwrt_version:
+        description: "官方 OpenWrt 版本（对应 openwrt/imagebuilder:x86-64-<版本> 标签，例如 25.12.7）"
+        required: true
+        default: "25.12.7"
+        type: string
       profile:
         description: '选择软件包空间大小'
         required: true
@@ -121,7 +126,7 @@ jobs:
         grep -q 'lucky-apks' x86-64/build-openwrt25.sh || { echo "::error::build-openwrt25.sh 缺少 Lucky Wanji 替换逻辑"; exit 1; }
         grep -q 'conv=notrunc,sparse' x86-64/build-openwrt25.sh || { echo "::error::build-openwrt25.sh 缺少大分区补丁"; exit 1; }
         include_docker="${{ github.event.inputs.include_docker }}"
-        IMB_IMAGE="openwrt/imagebuilder:x86-64-25.12.7"
+        IMB_IMAGE="openwrt/imagebuilder:x86-64-${{ github.event.inputs.openwrt_version }}"
         echo "Using ImageBuilder: $IMB_IMAGE"
         echo "Building for rootfs_size: $profile"
         docker run --rm -i \
@@ -175,7 +180,7 @@ jobs:
         - 🏠 **后台地址**: ${{ github.event.inputs.custom_router_ip }}
         - 👤 **用户名**: root
         - 🔑 **密码**: 无
-        - 📦 **系统**: OpenWrt 25.12.7（官方 ImageBuilder 构建）
+        - 📦 **系统**: OpenWrt ${{ github.event.inputs.openwrt_version }}（官方 ImageBuilder 构建）
         EOF
         if [ "${{ github.event.inputs.include_docker }}" == "yes" ]; then
           extra_content="#### 默认带docker"
@@ -198,7 +203,7 @@ jobs:
     - name: Upload OpenWrt 25.12.7 as release assets
       uses: softprops/action-gh-release@v3
       with:
-        tag_name: Autobuild-openwrt-25.12.7-x86-64
+        tag_name: Autobuild-openwrt-${{ github.event.inputs.openwrt_version }}-x86-64
         body_path: ${{ github.workspace }}/router-info.md
         files: |
           ${{ github.workspace }}/release-assets/*.img.gz
@@ -236,15 +241,16 @@ jobs:
         fi
         echo "WORK=$WORK" >> "$GITHUB_ENV"
         df -h "$WORK"
+        TAG="Autobuild-openwrt-${{ github.event.inputs.openwrt_version }}-x86-64"
         SUM_FILE="sha256sum-run${RUN_NUMBER}.txt"
         curl -fsSL --retry 3 --retry-delay 5 -o "$WORK/$SUM_FILE" \
-          "https://github.com/${REPO}/releases/download/Autobuild-openwrt-25.12.7-x86-64/${SUM_FILE}"
+          "https://github.com/${REPO}/releases/download/${TAG}/${SUM_FILE}"
         cat "$WORK/$SUM_FILE"
         HASH=$(awk 'NR==1{print $1}' "$WORK/$SUM_FILE")
         IMG_NAME=$(awk 'NR==1{print $2}' "$WORK/$SUM_FILE" | sed 's/^\*//' | xargs -r basename)
         echo "固件: $IMG_NAME  期望 SHA256: $HASH"
         curl -fsSL --retry 3 --retry-delay 5 -o "$WORK/fw.img.gz" \
-          "https://github.com/${REPO}/releases/download/Autobuild-openwrt-25.12.7-x86-64/${IMG_NAME}"
+          "https://github.com/${REPO}/releases/download/${TAG}/${IMG_NAME}"
         echo "$HASH  $WORK/fw.img.gz" | sha256sum -c -
         echo "校验通过，解压为稀疏文件..."
         time gzip -dc "$WORK/fw.img.gz" | dd of="$WORK/fw.img" bs=1M conv=sparse status=none
@@ -274,7 +280,8 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: smoke-test-openwrt-25.12.7-run${{ github.run_number }}
+        name: smoke-test-openwrt-${{ github.event.inputs.openwrt_version }}-run${{ github.run_number }}
         path: smoke-artifacts/
         if-no-files-found: ignore
         retention-days: 14
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES
