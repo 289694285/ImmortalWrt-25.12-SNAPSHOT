@@ -55,6 +55,11 @@ on:
       pppoe_password:
         description: "宽带密码 (若启用PPPoE)"
         required: false
+      run_smoke:
+        description: "运行 QEMU 冒烟测试（不勾选则只构建固件，跳过冒烟测试）"
+        required: false
+        type: boolean
+        default: true
 permissions:
   contents: write
 jobs:
@@ -217,6 +222,7 @@ jobs:
   smoke-test:
     name: QEMU Smoke Test
     needs: build
+    if: ${{ inputs.run_smoke }}
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
