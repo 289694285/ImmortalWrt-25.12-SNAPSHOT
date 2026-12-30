@@ -40,6 +40,15 @@ else
 rm -f packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk
 cp /home/build/immortalwrt/lucky-apks/*.apk packages/
 ls -lh packages/lucky-*.apk packages/luci-app-lucky-*.apk packages/luci-i18n-lucky-zh-cn-*.apk
+# 加入由仓库内 package/luci-app-device-gateway 源码构建的 APK
+if ls /home/build/immortalwrt/device-gateway-apk/luci-app-device-gateway-*.apk >/dev/null 2>&1; then
+  rm -f packages/luci-app-device-gateway-*.apk
+  cp -v /home/build/immortalwrt/device-gateway-apk/luci-app-device-gateway-*.apk packages/
+  ls -lh packages/luci-app-device-gateway-*.apk
+else
+  echo "❌ 未找到 luci-app-device-gateway APK" >&2
+  exit 1
+fi
   ls -lah /home/build/immortalwrt/packages/
 fi
 

@@ -41,6 +41,8 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES curl luci-lib-jsonc jsonfilter bandix luci-app
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES clashoo luci-app-clashoo luci-i18n-clashoo-zh-cn"
 # Lucky Wanji（3.8.1-r1；构建时用工作流下载的 lucky-3.8.1-r1.apk、luci-app-lucky-3.0.0-r31.apk、luci-i18n-lucky-zh-cn-0.261104.04254.apk 替换上游旧版）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-lucky lucky luci-i18n-lucky-zh-cn"
+# 指定网关 luci-app-device-gateway（源码在 package/luci-app-device-gateway，工作流用 build-apk.sh 构建 APK）
+CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-device-gateway"
 # daed 升级到 1.28.0
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-i18n-daed-zh-cn"
 # 任务设置 by sirpdboy

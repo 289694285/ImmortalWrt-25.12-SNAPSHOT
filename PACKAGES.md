@@ -30,3 +30,4 @@
 | luci-theme-aurora      | 极光主题 0.11.0-r20260208                 | [eamonxg/luci-theme-aurora](https://github.com/eamonxg/luci-theme-aurora)                 |
 | luci-app-bandix      | Bandix流量监控 0.12.12（前后端匹配 + 简体中文） | [timsaya/luci-app-bandix](https://github.com/timsaya/luci-app-bandix)                 |
 | luci-app-rtp2httpd      |  IPTV 流媒体转发服务器                 | [stackia/rtp2httpd](https://github.com/stackia/rtp2httpd)                 |                    |
+| luci-app-device-gateway | 指定网关：按设备分配固定 IPv4、网关和 DNS | [huladabang/luci-app-device-gateway](https://github.com/huladabang/luci-app-device-gateway)（源码内置于 `package/luci-app-device-gateway`，构建时转 APK） |
