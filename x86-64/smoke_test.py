@@ -472,8 +472,24 @@ def analyze(sec, args):
         add(FAIL, "LAN 管理地址", f"实际 {first!r} ≠ 预期 {args.expected_ip!r}")
 
     # ---- 磁盘空间 ----
+    # squashfs 镜像下 /overlay 只占 rootfs 分区里除去 squashfs 主体后的剩余空间
+    # （固件包越多大，overlay 越小），因此 profile 分区大小要按 /proc/partitions
+    # 里的 rootfs 分区容量判断；overlay 自身只看可用空间是否够装软件包。
     total = avail = None
-    for line in sec.get("disk", "").splitlines():
+    part_total = None
+    disk_txt = sec.get("disk", "")
+    in_parts = False
+    for line in disk_txt.splitlines():
+        if line.strip() == "--- /proc/partitions":
+            in_parts = True
+            continue
+        if in_parts:
+            mp = re.match(r"^\s*\d+\s+\d+\s+(\d+)\s+(\S+)$", line.strip())
+            if mp and re.match(r"^(sd[a-z]+\d+|vd[a-z]+\d+|nvme\d+n\d+p\d+)$", mp.group(2)):
+                psz = int(mp.group(1)) * 1024
+                if part_total is None or psz > part_total:
+                    part_total = psz
+                continue
         tokens = line.split()
         if len(tokens) < 6:
             continue
@@ -482,15 +498,20 @@ def analyze(sec, args):
             av = parse_size(tokens[-3])
             if sz and (total is None or sz > total):
                 total, avail = sz, av
-    if total is None:
-        add(FAIL, "软件包空间（overlay）", "无法解析 df 输出: " + sec.get("disk", "")[:140].replace("\n", " / "))
-    elif total < expect_gib * 0.85 * 1024 ** 3:
+    min_part = expect_gib * 0.85 * 1024 ** 3
+    if total is None and part_total is None:
+        add(FAIL, "软件包空间（overlay）", "无法解析 df/分区输出: " + disk_txt[:140].replace("\n", " / "))
+    elif part_total is not None and part_total < min_part:
         add(FAIL, "软件包空间（overlay）",
-            f"总容量 {fmt_size(total)} 小于 profile={args.profile} 的预期（应≥{fmt_size(expect_gib * 0.85 * 1024 ** 3)}）")
+            f"rootfs 分区 {fmt_size(part_total)} 小于 profile={args.profile} 的预期（应≥{fmt_size(min_part)}）；"
+            f"overlay 总容量 {fmt_size(total)}")
     elif avail is not None and avail < 200 * 1024 ** 2:
-        add(FAIL, "软件包空间（overlay）", f"总容量 {fmt_size(total)}，但可用仅 {fmt_size(avail)}")
+        add(FAIL, "软件包空间（overlay）",
+            f"rootfs 分区 {fmt_size(part_total) if part_total else '?'}，overlay 总容量 {fmt_size(total)}，可用仅 {fmt_size(avail)}")
     else:
-        add(PASS, "软件包空间（overlay）", f"总容量 {fmt_size(total)}，可用 {fmt_size(avail)}")
+        add(PASS, "软件包空间（overlay）",
+            f"rootfs 分区 {fmt_size(part_total) if part_total else '?'}（profile={args.profile}），"
+            f"overlay 总容量 {fmt_size(total)}，可用 {fmt_size(avail)}")
 
     # ---- 监听端口 ----
     ports = set()
@@ -593,7 +614,8 @@ def analyze(sec, args):
     if args.with_docker == "yes":
         hard_enable += ["dockerd", "docker-data"]
     for s in ("bandix", "lucky", "mosdns", "openbox", "tasks", "homelab-cgroup",
-              "homelab-agent", "homelab-guardian", "nginx", "uwsgi", "quickstart"):
+              "homelab-agent", "homelab-guardian", "nginx", "uwsgi", "quickstart",
+              "device-gateway"):
         if init_states.get(s) not in (None, "NOINIT"):
             hard_enable.append(s)
     if not nginx_stack and "uhttpd" not in hard_enable and init_states.get("uhttpd") not in (None, "NOINIT"):
@@ -763,18 +785,28 @@ def analyze(sec, args):
         m_qfix = re.search(r"^QF_COOKIE_FIX:(\d+)", qf_txt, re.M)
         m_qbody = re.search(r"^QF_API_BODY:(.*)$", qf_txt, re.M)
         m_qver = re.search(r"^QF_VERSION:(.*)$", qf_txt, re.M)
+        m_qlogin = re.search(r"^QF_LOGIN:(\d+)", qf_txt, re.M)
+        m_qsid = re.search(r"^QF_SID:([0-9a-f]{32})", qf_txt, re.M)
+        m_qluci = re.search(r"^QF_LUCI_CHECK:(\d+)", qf_txt, re.M)
         qp = int(m_qp.group(1)) if m_qp else None
         qapi = int(m_qapi.group(1)) if m_qapi else None
         qtitle = m_qtitle.group(1).strip() if m_qtitle else ""
         qfix = int(m_qfix.group(1)) if m_qfix else 0
         qbody = m_qbody.group(1).strip() if m_qbody else ""
         qver = m_qver.group(1).strip() if m_qver else ""
-        if qp in ok_codes and "Quick" in qtitle and qapi == 200 and (qbody.startswith("[") or qbody.startswith("{")):
+        qlogin = int(m_qlogin.group(1)) if m_qlogin else None
+        qsid_ok = bool(m_qsid)
+        qluci = int(m_qluci.group(1)) if m_qluci else None
+        if (qlogin in (200, 302, 303, 307, 308) and qsid_ok
+                and qp in ok_codes and "Quick" in qtitle
+                and qapi == 200 and (qbody.startswith("[") or qbody.startswith("{"))):
             add(PASS, "文件管理 quickfile 会话校验（sysauth_https Cookie 适配）",
-                f"{qver}；cookie 映射 {qfix} 处；页面 {qp}（{qtitle}），/api/list {qapi}，返回 {qbody[:60]}")
+                f"{qver}；cookie 映射 {qfix} 处；LuCI 登录 {qlogin}；"
+                f"会话校验接口 {qluci}；页面 {qp}（{qtitle}），/api/list {qapi}，返回 {qbody[:60]}")
         else:
             add(FAIL, "文件管理 quickfile 会话校验（sysauth_https Cookie 适配）",
-                f"{qver}；cookie 映射 {qfix} 处；页面 {qp}（{qtitle!r}），/api/list {qapi}，body={qbody[:100]!r}")
+                f"{qver}；cookie 映射 {qfix} 处；LuCI 登录 {qlogin}（会话={'' if qsid_ok else '缺失'}），"
+                f"会话校验接口 {qluci}；页面 {qp}（{qtitle!r}），/api/list {qapi}，body={qbody[:100]!r}")
 
     ubus_txt = sec.get("luci_ubus_login", "")
     if "ubus_rpc_session" in ubus_txt:
@@ -823,6 +855,7 @@ def analyze(sec, args):
         ("luci-app-openbox.json", "openbox", None),
         ("luci-app-bing-wallpaper.json", None, "luci-app-bing-wallpaper"),
         ("luci-app-obr.json", None, "luci-app-obr"),
+        ("luci-app-device-gateway.json", "device-gateway", None),
     ]
     key_menus = []
     for mf, svc, pkg in comp_menus:
@@ -860,6 +893,61 @@ def analyze(sec, args):
     else:
         add(WARN, "LuCI 视图文件", "未采集到视图检查结果")
 
+    # ---- 指定网关 device-gateway ----
+    dg_txt = sec.get("device_gateway", "")
+    if has_init("device-gateway"):
+        def dgv(key):
+            mm = re.search(r"^" + re.escape(key) + r":(.*)$", dg_txt, re.M)
+            return mm.group(1).strip() if mm else ""
+
+        dg_enabled = dgv("DG_ENABLED") == "yes"
+        dg_config = dgv("DG_CONFIG")
+        dg_sync = dgv("DG_SYNC") == "yes"
+        dg_menu = dgv("DG_MENU") == "yes"
+        dg_acl = dgv("DG_ACL") == "yes"
+        dg_flock = dgv("DG_FLOCK") == "yes"
+        dg_status = dgv("DG_STATUS")
+        dg_check = dgv("DG_CHECK")
+        dg_check_log = dgv("DG_CHECK_LOG")
+        dg_rc = dgv("DG_RC")
+        dg_menu_obj = menus.get("/usr/share/luci/menu.d/luci-app-device-gateway.json")
+        dg_menu_ok = (isinstance(dg_menu_obj, dict)
+                      and isinstance(dg_menu_obj.get("admin/network/device-gateway"), dict)
+                      and dg_menu_obj["admin/network/device-gateway"].get("action", {}).get("path") == "device-gateway/rules")
+        dg_view_ok = "VIEW_OK:device-gateway/rules" in views_txt
+        dg_problems = []
+        if not dg_enabled:
+            dg_problems.append("init 未启用")
+        if not dg_rc.strip():
+            dg_problems.append("/etc/rc.d 缺少自启链接")
+        if dg_config != "1":
+            dg_problems.append(f"uci main.enabled={dg_config!r}")
+        if not dg_sync:
+            dg_problems.append("缺少 /usr/libexec/device-gateway-sync")
+        if not dg_flock:
+            dg_problems.append("缺少 flock 依赖")
+        if not dg_menu:
+            dg_problems.append("缺少 LuCI 菜单")
+        if not dg_acl:
+            dg_problems.append("缺少 rpcd ACL")
+        if not dg_menu_ok:
+            dg_problems.append("菜单内容异常")
+        if not dg_view_ok:
+            dg_problems.append("缺少视图 device-gateway/rules")
+        if not dg_status:
+            dg_problems.append("未生成 /tmp/device-gateway.status（同步未成功执行）")
+        elif "错误" in dg_status:
+            dg_problems.append(f"同步报错: {dg_status[:80]}")
+        if dg_check != "0":
+            dg_problems.append(f"device-gateway-sync --check rc={dg_check} {dg_check_log[:80]}")
+        if dg_problems:
+            add(FAIL, "指定网关 device-gateway 功能校验",
+                "；".join(dg_problems) + f"；状态: {dg_status[:80]}")
+        else:
+            add(PASS, "指定网关 device-gateway 功能校验",
+                f"init 自启（{dg_rc.strip()}），uci enabled=1，菜单/视图/ACL 齐全，"
+                f"device-gateway-sync --check 通过，状态: {dg_status[:60]}")
+
     # ---- 关键可执行文件（按实际安装的组件校验）----
     bins_txt = sec.get("binaries", "")
     missing_bins = set(re.findall(r"^MISSING:(.+)$", bins_txt, re.M))
@@ -880,6 +968,8 @@ def analyze(sec, args):
         req_bins["taskd"] = ["/usr/libexec/taskd"]
     if has_init("mosdns"):
         req_bins["mosdns"] = ["/usr/sbin/mosdns", "/usr/bin/mosdns"]
+    if has_init("device-gateway"):
+        req_bins["device-gateway"] = ["/usr/libexec/device-gateway-sync"]
     if not nginx_stack:
         req_bins["uhttpd"] = ["/usr/sbin/uhttpd"]
         req_bins["px5g"] = ["/usr/sbin/px5g"]

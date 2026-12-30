@@ -40,6 +40,8 @@ free -m 2>&1 | head -6
 
 sec disk
 df -h / /overlay /tmp /opt/docker 2>&1
+echo "--- /proc/partitions"
+cat /proc/partitions 2>&1
 
 sec uci_net
 uci get network.lan.ipaddr 2>&1
@@ -64,7 +66,7 @@ sec rc
 ls /etc/rc.d/ 2>&1
 
 sec initd
-for s in dockerd docker-data bandix lucky mosdns openbox openbox-panel homelab-agent homelab-guardian homelab-cgroup tasks watchdog istore uhttpd nginx uwsgi quickstart dropbear dnsmasq filebrowser ttyd; do
+for s in dockerd docker-data bandix lucky mosdns openbox openbox-panel homelab-agent homelab-guardian homelab-cgroup tasks watchdog istore uhttpd nginx uwsgi quickstart dropbear dnsmasq filebrowser ttyd device-gateway; do
   if [ -x "/etc/init.d/$s" ]; then
     if /etc/init.d/$s enabled 2>/dev/null; then echo "$s ENABLED"; else echo "$s DISABLED"; fi
   else
@@ -74,7 +76,7 @@ done
 
 # 组件探测：镜像内实际安装了哪些服务（供判定脚本按"已安装/已关闭"自适应）
 sec components
-for s in nginx uwsgi quickstart quickfile lucky homelab-agent homelab-guardian homelab-cgroup uhttpd dockerd docker-data mosdns bandix openbox openbox-panel watchdog filebrowser tasks istore ttyd; do
+for s in nginx uwsgi quickstart quickfile lucky homelab-agent homelab-guardian homelab-cgroup uhttpd dockerd docker-data mosdns bandix openbox openbox-panel watchdog filebrowser tasks istore ttyd device-gateway; do
   if [ -x "/etc/init.d/$s" ]; then echo "INIT:$s"; else echo "NOINIT:$s"; fi
 done
 for b in /usr/local/bin/homelab-agent /usr/sbin/mosdns /usr/bin/mosdns /usr/bin/bandix /usr/bin/open-box /opt/open-box/bin/openbox-panel /opt/open-box/bin/sing-box /opt/open-box/bin/mihomo /usr/libexec/taskd /usr/lib/lua/luci/controller/store.lua; do
@@ -175,10 +177,26 @@ if [ -x /usr/bin/quickfile ] && [ -f /etc/nginx/conf.d/quickfile.locations ]; th
   echo "QF_INSTALLED:yes"
   echo "QF_VERSION:$(/usr/bin/quickfile -v 2>&1 | head -n 1)"
   echo "QF_COOKIE_FIX:$(grep -c 'sysauth_http=\$cookie_sysauth_https' /etc/nginx/conf.d/quickfile.locations 2>/dev/null)"
-  QSID=$(curl -sk -m 10 -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"root","password":""}]}' \
-    https://127.0.0.1/ubus 2>/dev/null | sed -n 's/.*"ubus_rpc_session":"\([0-9a-f]\{32\}\)".*/\1/p')
+  # 通过真实 LuCI 网页登录（POST luci_username/luci_password）获取会话 Cookie：
+  # dispatcher 会在 session 里写入 values.token，这是 LuCI 认可会话的必要条件；
+  # 直接用 ubus session login 拿到的裸会话没有 token，quickfile 内部再拿它向
+  # /cgi-bin/luci 校验时会得到 403，从而误报 401 "Invalid or expired session token."。
+  QF_JAR=/tmp/smoke_luci_cookies.txt
+  rm -f "$QF_JAR"
+  echo "QF_LOGIN:$(curl -sk -m 10 -c "$QF_JAR" -o /dev/null -w '%{http_code}' \
+    --data-urlencode 'luci_username=root' --data-urlencode 'luci_password=' \
+    'https://127.0.0.1/cgi-bin/luci/' 2>&1)"
+  QSID=$(awk 'NF>=7 && ($6=="sysauth_https" || $6=="sysauth_http"){v=$7} END{print v}' "$QF_JAR" 2>/dev/null)
+  if [ -z "$QSID" ]; then
+    rm -f "$QF_JAR"
+    echo "QF_LOGIN_ALT:$(curl -sk -m 10 -c "$QF_JAR" -o /dev/null -w '%{http_code}' \
+      --data-urlencode 'username=root' --data-urlencode 'password=' \
+      'https://127.0.0.1/cgi-bin/luci/' 2>&1)"
+    QSID=$(awk 'NF>=7 && ($6=="sysauth_https" || $6=="sysauth_http"){v=$7} END{print v}' "$QF_JAR" 2>/dev/null)
+  fi
   echo "QF_SID:$QSID"
+  # 诊断：quickfile 内部就是用 Cookie sysauth_http 向各 host 的 /cgi-bin/luci 发起 POST 校验
+  echo "QF_LUCI_CHECK:$(curl -sk -m 8 -X POST -H "Cookie: sysauth_http=$QSID" -o /dev/null -w '%{http_code}' 'https://127.0.0.1/cgi-bin/luci' 2>&1)"
   # 模拟浏览器场景：HTTPS 下 LuCI 只下发 sysauth_https Cookie
   echo "QF_PAGE:$(curl -sk -m 8 -H "Cookie: sysauth_https=$QSID" -o /tmp/smoke_qf.html -w '%{http_code}' 'https://127.0.0.1/cgi-bin/luci/quickfile?host=https%3A%2F%2F127.0.0.1' 2>&1)"
   echo "QF_PAGE_TITLE:$(grep -o '<title>[^<]*</title>' /tmp/smoke_qf.html 2>/dev/null | head -n 1)"
@@ -186,6 +204,23 @@ if [ -x /usr/bin/quickfile ] && [ -f /etc/nginx/conf.d/quickfile.locations ]; th
   echo "QF_API_BODY:$(head -c 160 /tmp/smoke_qf_api.json 2>/dev/null | tr '\n' ' ')"
 else
   echo "QF_INSTALLED:no"
+fi
+
+sec device_gateway
+if [ -x /etc/init.d/device-gateway ]; then
+  echo "DG_INSTALLED:yes"
+  echo "DG_ENABLED:$(/etc/init.d/device-gateway enabled 2>/dev/null && echo yes || echo no)"
+  echo "DG_CONFIG:$(uci -q get device-gateway.main.enabled 2>&1)"
+  echo "DG_SYNC:$( [ -x /usr/libexec/device-gateway-sync ] && echo yes || echo no )"
+  echo "DG_MENU:$( [ -f /usr/share/luci/menu.d/luci-app-device-gateway.json ] && echo yes || echo no )"
+  echo "DG_ACL:$( [ -f /usr/share/rpcd/acl.d/luci-app-device-gateway.json ] && echo yes || echo no )"
+  echo "DG_FLOCK:$(command -v flock >/dev/null 2>&1 && echo yes || echo no)"
+  echo "DG_RC:$(ls /etc/rc.d 2>/dev/null | grep device-gateway | tr '\n' ' ')"
+  echo "DG_STATUS:$(head -c 200 /tmp/device-gateway.status 2>/dev/null | tr '\n' ' ')"
+  echo "DG_CHECK:$(/usr/libexec/device-gateway-sync --check >/tmp/smoke_dg_check.log 2>&1; echo $?)"
+  echo "DG_CHECK_LOG:$(tail -c 200 /tmp/smoke_dg_check.log 2>/dev/null | tr '\n' ' ')"
+else
+  echo "DG_INSTALLED:no"
 fi
 
 sec luci_ubus_login
@@ -205,7 +240,7 @@ for f in /usr/share/luci/menu.d/*.json; do
 done
 
 sec binaries
-for b in /usr/bin/dockerd /usr/bin/containerd /usr/bin/runc /usr/sbin/mosdns /usr/bin/mosdns /usr/bin/bandix /usr/local/bin/homelab-agent /usr/bin/open-box /opt/open-box/bin/openbox-panel /opt/open-box/bin/sing-box /opt/open-box/bin/mihomo /usr/libexec/taskd /usr/share/watchdog/watchdog /usr/libexec/istore /usr/lib/lua/luci/controller/store.lua /sbin/mkfs.ext4 /usr/sbin/mkfs.ext4 /usr/sbin/uhttpd /usr/sbin/px5g; do
+for b in /usr/bin/dockerd /usr/bin/containerd /usr/bin/runc /usr/sbin/mosdns /usr/bin/mosdns /usr/bin/bandix /usr/local/bin/homelab-agent /usr/bin/open-box /opt/open-box/bin/openbox-panel /opt/open-box/bin/sing-box /opt/open-box/bin/mihomo /usr/libexec/taskd /usr/share/watchdog/watchdog /usr/libexec/istore /usr/lib/lua/luci/controller/store.lua /sbin/mkfs.ext4 /usr/sbin/mkfs.ext4 /usr/sbin/uhttpd /usr/sbin/px5g /usr/libexec/device-gateway-sync; do
   if [ -e "$b" ]; then ls -l "$b" 2>&1 | awk '{print $1, $5, $NF}'; else echo "MISSING:$b"; fi
 done
 
