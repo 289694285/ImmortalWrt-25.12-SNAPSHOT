@@ -26,8 +26,11 @@
 | luci-app-taskplan             | 任务计划 |                        |
 | luci-app-easytier             | 组网 | https://github.com/EasyTier/luci-app-easytier                       |
 | luci-app-unishare             | 统一文件共享 | webdav共享                      |
-| luci-app-uninstall             | 高级卸载1.1.8 | [用于彻底卸载插件 点这里出处](https://www.bilibili.com/video/BV1dK1xBVEHF)                     |
+| luci-app-uninstall             | 高级卸载1.2.6-r1 | [用于彻底卸载插件 点这里出处](https://www.bilibili.com/video/BV1dK1xBVEHF)                     |
 | luci-theme-aurora      | 极光主题 0.11.0-r20260208                 | [eamonxg/luci-theme-aurora](https://github.com/eamonxg/luci-theme-aurora)                 |
 | luci-app-bandix      | Bandix流量监控 0.12.12（前后端匹配 + 简体中文） | [timsaya/luci-app-bandix](https://github.com/timsaya/luci-app-bandix)                 |
 | luci-app-rtp2httpd      |  IPTV 流媒体转发服务器                 | [stackia/rtp2httpd](https://github.com/stackia/rtp2httpd)                 |                    |
 | luci-app-device-gateway | 指定网关：按设备分配固定 IPv4、网关和 DNS | [huladabang/luci-app-device-gateway](https://github.com/huladabang/luci-app-device-gateway)（源码内置于 `package/luci-app-device-gateway`，构建时转 APK） |
+| luci-app-homelab | HomeLab OS 家庭实验室控制台 1.0-r53（agent + Web UI + LuCI 入口） | [289694285/homelab-os](https://github.com/289694285/homelab-os) |
+| open-box | Open-Box 透明代理 0.1.536（内置 sing-box / mihomo 双内核与 GeoSite / GeoIP） | [liandu2024/Open-Box](https://github.com/liandu2024/Open-Box) |
+| luci-app-watchdog | 看门狗 watchdog 1.0.8（默认未启用，需在 `shell/apk-custom-packages.sh` 取消注释） | [sirpdboy/luci-app-watchdog](https://github.com/sirpdboy/luci-app-watchdog) |

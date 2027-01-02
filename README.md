@@ -50,22 +50,24 @@ PACKAGES.md                        # 软件包说明
 | 软件 | 由 | 升级到 | 具体包版本 |
 | --- | --- | --- | --- |
 | Bandix 流量监控 | 0.11 | **0.12.12** | `bandix 0.12.12-r1`、`luci-app-bandix 0.12.12-r5`、`luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5` |
-| HomeLab OS | — | **1.0-r10** | `luci-app-homelab 1.0-r10` |
+| HomeLab OS | 1.0-r10 | **1.0-r53** | `luci-app-homelab 1.0-r53` |
 | 必应壁纸 | — | **2.0-r5** | `luci-app-bing-wallpaper 2.0-r5` |
 | OBR 一键备份还原 | — | **1.0-r14** | `luci-app-obr 1.0-r14` |
+| 看门狗 watchdog | 1.0.6 | **1.0.8** | `luci-app-watchdog 1.0.8-r20260312`、`watchdog 1-r6`、`luci-i18n-watchdog-zh-cn 26.071.44963~b254296`（默认未启用，需在 `shell/apk-custom-packages.sh` 取消注释） |
 | Lucky Wanji | — | **3.8.1-r1** | `lucky 3.8.1-r1`、`luci-app-lucky 3.0.0-r31`、`luci-i18n-lucky-zh-cn 0.261104.04254` |
 | MosDNS | v5.3.4-r5 | **v5.3.4-r15** | `mosdns 5.3.4-r15`、`luci-app-mosdns 1.7.15-r1`、`luci-i18n-mosdns-zh-cn 26.255.53985~73981c0` 等 |
 | mihomo 内核（仅 ssr-plus 启用时） | v1.19.24 | **v1.19.36** | `mihomo-linux-amd64-compatible-v1.19.36.gz` |
-| Open-Box 透明代理 | — | **0.1.526** | `open-box 0.1.526-r0`（内置 sing-box / mihomo 双内核与 GeoSite / GeoIP） |
+| Open-Box 透明代理 | 0.1.526 | **0.1.536** | `open-box 0.1.536-r0`（内置 sing-box / mihomo 双内核与 GeoSite / GeoIP） |
 | iStore 商店 | 0.2.0-r3 | **0.2.1-r1** | `luci-app-store 0.2.1-r1`、`luci-lib-taskd 1.0.26`、`luci-lib-xterm 4.18.0`、`taskd 1.0.3-r2` |
 | Samba4 网络共享 | — | **4.22.7-r3** | `samba4-server 4.22.7-r3`、`samba4-utils 4.22.7-r3`、`luci-app-samba4 26.298.29275~c84adb9`、`luci-i18n-samba4-zh-cn 26.353.78055~f868ae9` |
 
 - **流量监控升级到 0.12.12 版本**（原 0.11）：前后端必须同版本，构建脚本会自动下载校验并清理 `extra-packages` 中的旧版 0.11；使用前请在网络设置中关闭**硬件流量卸载**与 **Turbo ACC**，升级后在 LuCI「网络 → Bandix → 设置」确认已勾选启用并选对 LAN 接口；
-- **内置自建应用**：`luci-app-homelab 1.0-r10`、`luci-app-bing-wallpaper 2.0-r5`、`luci-app-obr 1.0-r14` 已随固件集成，均由 `shell/apk-prepare-packages.sh` 下载并校验 SHA256，升级固件时会自动替换旧版 APK；HomeLab 的管理密码与站点配置保存在 `/overlay/apps/hl-home/`，升级保留配置时不会丢失；
+- **内置自建应用**：`luci-app-homelab 1.0-r53`、`luci-app-bing-wallpaper 2.0-r5`、`luci-app-obr 1.0-r14` 已随固件集成，均由 `shell/apk-prepare-packages.sh` 下载并校验 SHA256，升级固件时会自动替换旧版 APK；HomeLab 的管理密码与站点配置保存在 `/overlay/apps/hl-home/`，升级保留配置时不会丢失；
 - **OBR 一键备份/恢复 1.0-r14**：备份 overlay 时启用 GNU tar `--sparse` 跳过稀疏文件（如 `/overlay/docker.img`）空洞，修复一键备份长时间卡在 95% 的问题（实机备份耗时约 93s 降到约 5s）；进度条改为按真实阶段显示，恢复空间检查按实际展开大小计算；
-- **HomeLab OS 1.0-r10**：同步上游 2026-12-29 版本，新增越南语/日语界面、TP-Link Deco AP 支持、拓扑指定交换机、内网上传测速 3 路并发等；
+- **HomeLab OS 1.0-r53**（原 1.0-r10）：同步上游 2027-01-01 版本，累积 43 个版本更新，含越南语/日语界面、USB 存储自动识别与目录空间分析、NVMe/固态/机械盘分类 S.M.A.R.T. 健康页（USB 插盘显示、拔盘隐藏）、代理规则集与分组测延迟修复、「已管控/固定IP」终端筛选等；
 - **Lucky Wanji 3.8.1-r1**：构建时自动替换第三方仓库中的旧版 Lucky；
-- **Open-Box 0.1.526**：构建时自动下载并校验官方 OpenWrt 25 x64 apk，刷机后 LuCI「服务 → Open-Box」可直接打开面板（默认端口 3036，首次打开设置面板密码）；需至少 256MB 内存与 256MB 可用存储，与 OpenClash / PassWall 等代理同时启用时请勿重复配置相同防火墙规则；
+- **Open-Box 0.1.536**（原 0.1.526）：构建时自动下载并校验官方 OpenWrt 25 x64 apk，刷机后 LuCI「服务 → Open-Box」可直接打开面板（默认端口 3036，首次打开设置面板密码）；新版为 API Key 新增「并发数」可调参数并放宽 API Key 活跃流 / 重型探测 / 接口速率配额；需至少 256MB 内存与 256MB 可用存储，与 OpenClash / PassWall 等代理同时启用时请勿重复配置相同防火墙规则；
+- **看门狗 watchdog 1.0.8**（原 1.0.6）：构建时下载上游 `SNAPSHOT-x86_64.tar.gz` 并校验 SHA256，解压出 `watchdog 1-r6`、`luci-app-watchdog 1.0.8-r20260312` 与中文语言包；默认在 `shell/apk-custom-packages.sh` 中保持注释（不随固件安装），需要时取消注释即可；
 - **iStore 商店升级到 0.2.1-r1**（原 0.2.0-r3）：构建时自动下载并校验官方 `repo-apk` 源的 OpenWrt 25.12 apk 套件（`luci-app-store 0.2.1-r1`、`luci-lib-taskd 1.0.26`、`luci-lib-xterm 4.18.0`、`taskd 1.0.3-r2`），替换第三方仓库里的 0.2.0-r3；仅工作流勾选 `enable_store=true` 时随固件安装；
 - **Samba4 网络共享**：由 ImmortalWrt 25.12 官方软件源直接集成 `samba4-server`、`samba4-utils`、`luci-app-samba4` 与中文语言包，无需额外下载；刷机后在 LuCI「服务 → 网络共享」添加共享目录即可通过 `\\路由器IP` 访问（USB 磁盘请先在「系统 → 挂载点」挂载）；请勿与 KSMBD 同时启用；
 - **刷写新固件前**：建议先在 LuCI「系统 → 备份/升级」导出配置（`luci-app-obr` 也可一键备份）；若从旧版固件平滑升级遇到插件异常，可在升级时选择「不保留配置」重新初始化，再按需恢复配置；

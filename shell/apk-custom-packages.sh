@@ -4,7 +4,7 @@
 # ============= 但此文件也可以处理仓库内的软件去留 本质上是做了一个PACKAGES字符串的拼接 ================
 # 各位注意 如果你构建的固件是硬路由 此文件的注释要酌情考虑是否打开 因为硬路由的闪存空间有限 若构建出来过大或者构建失败 记得调整本文件的注释
 
-# 新增 HomeLab OS 家庭实验室控制台（1.0-r10，含 agent + Web UI + LuCI 入口，初始密码 password，已移除管理密码页面）
+# 新增 HomeLab OS 家庭实验室控制台（1.0-r53，含 agent + Web UI + LuCI 入口，初始密码 password，已移除管理密码页面）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-homelab"
 # 新增必应每日壁纸（2.0-r5，主题独立、不依赖第三方插件、DNS 兜底、后台自愈静默应用）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES busybox luci-base luci-app-bing-wallpaper"
@@ -12,9 +12,9 @@ CUSTOM_PACKAGES="$CUSTOM_PACKAGES busybox luci-base luci-app-bing-wallpaper"
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-base luci-app-obr"
 # 新增高级卸载（1.2.6-r1）by YT Vedio Talk
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-uninstall"
-# 新增看门狗 watchdog（1.0.6）by sirpdboy
+# 新增看门狗 watchdog（1.0.8）by sirpdboy
 #CUSTOM_PACKAGES="$CUSTOM_PACKAGES luci-app-watchdog luci-i18n-watchdog-zh-cn"
-# 新增 Open-Box 透明代理（0.1.526，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP 数据，面板端口 3036）
+# 新增 Open-Box 透明代理（0.1.536，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP 数据，面板端口 3036）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES open-box"
 # 新增网络共享 Samba4（SMB/CIFS 文件共享，含 samba4-server、samba4-utils、LuCI 界面与中文语言包）
 CUSTOM_PACKAGES="$CUSTOM_PACKAGES samba4-server samba4-utils luci-app-samba4 luci-i18n-samba4-zh-cn"

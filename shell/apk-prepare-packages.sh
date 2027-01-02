@@ -59,9 +59,9 @@ download_custom_apk() {
     cp -v "$dst" "$TARGET_DIR"/
 }
 
-download_custom_apk "luci-app-homelab-1.0-r10.apk" \
-  "https://github.com/289694285/homelab-os/releases/download/1.0-r10/luci-app-homelab-1.0-r10.apk" \
-  "ffb898e55e435dc0c13e83573227efc4e258e3440200b80b006bc656120a644e" || exit 1
+download_custom_apk "luci-app-homelab-1.0-r53.apk" \
+  "https://github.com/289694285/homelab-os/releases/download/1.0-r53/luci-app-homelab-1.0-r53.apk" \
+  "0d561f3383e9e27e4847a82689b14cb2458e49d50bb4fb98e574241bb40355f8" || exit 1
 
 download_custom_apk "luci-app-bing-wallpaper-2.0-r5.apk" \
   "https://github.com/289694285/luci-app-bing-wallpaper/releases/download/2.0-r5/luci-app-bing-wallpaper-2.0-r5.apk" \
@@ -138,23 +138,39 @@ rm -f "$TARGET_DIR/luci-app-uninstall-"*.apk "$TARGET_DIR/luci-app-uninstall_"*.
 find "$UNINSTALL_UNPACK" -maxdepth 1 -type f -name "luci-app-uninstall-*.apk" -exec cp -v {} "$TARGET_DIR"/ \;
 echo "⬆️ 升级提示：新增高级卸载 1.2.6-r1"
 
-# 6. 看门狗 watchdog 1.0.6（sirpdboy，含界面、中文语言包与 watchdog 服务）
-download_custom_apk "luci-app-watchdog-1.0.6-r20250717.apk" \
-  "https://github.com/sirpdboy/luci-app-watchdog/releases/download/v1.0.6/luci-app-watchdog-1.0.6-r20250717.apk" \
-  "d36b550adf0fa20b984c8693725873b5f3247c44697717373d82000f46072fbc" || exit 1
+# 6. 看门狗 watchdog 1.0.8（sirpdboy，含界面、中文语言包与 watchdog 服务）
+#    v1.0.8 起上游不再单独发布 apk 资产，改为按架构提供 SNAPSHOT-x86_64.tar.gz
+#    （内含 packages_ci/watchdog-1-r6.apk、luci-app-watchdog-1.0.8-r20260312.apk、
+#    luci-i18n-watchdog-zh-cn-26.071.44963~b254296.apk），这里下载解压后统一校验。
+WATCHDOG_TAR="$CUSTOM_APK_DIR/luci-app-watchdog-1.0.8-x86_64.tar.gz"
+WATCHDOG_URL="https://github.com/sirpdboy/luci-app-watchdog/releases/download/v1.0.8/SNAPSHOT-x86_64.tar.gz"
+WATCHDOG_SHA="05f15e684838f8b8a7aac05c486b96173c236c441535a10714918270550acc36"
+if [ -f "$WATCHDOG_TAR" ] && [ "$(sha256sum "$WATCHDOG_TAR" | awk '{print $1}')" = "$WATCHDOG_SHA" ]; then
+    echo "✅ 已存在且校验通过: $(basename "$WATCHDOG_TAR")"
+else
+    echo "⬇️ 下载 watchdog 1.0.8 ..."
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --connect-timeout 30 -o "$WATCHDOG_TAR" "$WATCHDOG_URL" || exit 1
+    else
+        wget -qO "$WATCHDOG_TAR" "$WATCHDOG_URL" || exit 1
+    fi
+    got="$(sha256sum "$WATCHDOG_TAR" | awk '{print $1}')"
+    if [ "$got" != "$WATCHDOG_SHA" ]; then
+        echo "❌ SHA256 校验失败: watchdog 1.0.8 (期望 $WATCHDOG_SHA, 实际 $got)" >&2
+        exit 1
+    fi
+fi
+WATCHDOG_UNPACK="$TEMP_DIR/watchdog-1.0.8"
+mkdir -p "$WATCHDOG_UNPACK"
+tar -xzf "$WATCHDOG_TAR" -C "$WATCHDOG_UNPACK" || exit 1
+rm -f "$TARGET_DIR/luci-app-watchdog-"*.apk "$TARGET_DIR/luci-i18n-watchdog-zh-cn-"*.apk "$TARGET_DIR/watchdog-"*.apk
+find "$WATCHDOG_UNPACK" -type f -name "*.apk" -exec cp -v {} "$TARGET_DIR"/ \;
+echo "⬆️ 升级提示：看门狗 watchdog 已升级到 1.0.8"
 
-download_custom_apk "luci-i18n-watchdog-zh-cn-25.191.07803.ff47685.apk" \
-  "https://github.com/sirpdboy/luci-app-watchdog/releases/download/v1.0.6/luci-i18n-watchdog-zh-cn-25.191.07803.ff47685.apk" \
-  "139834a428ca23bc82bec287e401efc33630c7019d5e191e6eb15bd6c249d6e3" || exit 1
-
-download_custom_apk "watchdog-1-r5.apk" \
-  "https://github.com/sirpdboy/luci-app-watchdog/releases/download/v1.0.6/watchdog-1-r5.apk" \
-  "2394bd852863c975cff366979368ee74d0794c1c16290ae09e536cf74a83287f" || exit 1
-
-# 7. Open-Box 0.1.526（x86_64 OpenWrt 25 apk，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP）
-download_custom_apk "open-box-v0.1.526-openwrt-x64.apk" \
-  "https://github.com/liandu2024/Open-Box/releases/download/v0.1.526/open-box-v0.1.526-openwrt-x64.apk" \
-  "3963ae4b8a7de5218145481d62031a0691d29a02ec8392faaa77c625bc13597e" "open-box" || exit 1
+# 7. Open-Box v0.1.536（x86_64 OpenWrt 25 apk，内置 sing-box / mihomo 双内核与 GeoSite / GeoIP）
+download_custom_apk "open-box-v0.1.536-openwrt-x64.apk" \
+  "https://github.com/liandu2024/Open-Box/releases/download/v0.1.536/open-box-v0.1.536-openwrt-x64.apk" \
+  "d06aecbc6399422ce2c8b70029aa17d61d5ab2dc3b76f1b99df471ef6129875f" "open-box" || exit 1
 
 # 8. 升级 iStore 商店到 0.2.1-r1（官方 OpenWrt 25.12 apk 套件：luci-app-store + luci-lib-taskd 1.0.26 + luci-lib-xterm 4.18.0 + taskd 1.0.3-r2）
 ISTORE_APK_BASE="https://istore.istoreos.com/repo-apk/all/store"
@@ -175,7 +191,7 @@ download_custom_apk "taskd-1.0.3-r2.apk" \
   "$ISTORE_APK_BASE/taskd-1.0.3-r2.apk" \
   "0283c9702d737e75241a8465a3bce32196d35cc4e7e349e1df0c4a90d126144a" "taskd" || exit 1
 
-echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r10、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r14、新增高级卸载 1.2.6-r1、看门狗 1.0.6、新增 Open-Box 0.1.526、iStore 商店升级到 0.2.1-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
+echo "⬆️ 升级提示：流量监控升级到 0.12.12 版本（由 0.11 升级；bandix 0.12.12-r1 + luci-app-bandix 0.12.12-r5 + luci-i18n-bandix-zh-cn 26.300.03255.108369b-r5）；MosDNS 升级到 v5.3.4-r15、HomeLab 升级到 1.0-r53、Bing Wallpaper 升级到 2.0-r5、OBR 升级到 1.0-r14、新增高级卸载 1.2.6-r1、看门狗 1.0.8、新增 Open-Box 0.1.536、iStore 商店升级到 0.2.1-r1；请在使用 Bandix 前关闭硬件流量卸载与 Turbo ACC"
 
 # 11. 兼容修复：ImageBuilder 内置的 apk-tools 3.0.5 在 mkndx 解析 v2(gzip tar) 格式的 APK 时会段错误(rc=139)，
 #    导致 packages.adb 无法生成、所有第三方包报 "no such package"。
@@ -312,7 +328,6 @@ rename_apk_for_index() {
 rename_apk_for_index "bandix-0.12.12-r1_x86_64.apk" "bandix-0.12.12-r1.apk"
 rename_apk_for_index "luci-app-bandix-0.12.12-r5_all.apk" "luci-app-bandix-0.12.12-r5.apk"
 rename_apk_for_index "luci-i18n-bandix-zh-cn-26.300.03255.108369b-r5_all.apk" "luci-i18n-bandix-zh-cn-26.300.03255~108369b-r5.apk"
-rename_apk_for_index "luci-i18n-watchdog-zh-cn-25.191.07803.ff47685.apk" "luci-i18n-watchdog-zh-cn-25.191.07803~ff47685.apk"
 
 if [ -n "$APK_BIN" ] && "$APK_BIN" mkpkg --help 2>&1 | grep -q -- "-F"; then
     echo "🔧 apk 工具: $APK_BIN ($("$APK_BIN" --version 2>&1 | head -1))"
