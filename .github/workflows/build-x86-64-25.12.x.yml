@@ -237,6 +237,28 @@ jobs:
         token: ${{ secrets.GITHUB_TOKEN }}
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    - name: Delete old release assets
+      if: success()
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        set -euo pipefail
+        REPO="${{ github.repository }}"
+        TAG="Autobuild-x86-64"
+        RUN_NUMBER="${{ github.run_number }}"
+        RELEASE_ID=$(gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.id')
+        echo "清理 ${TAG} 中早于 run${RUN_NUMBER} 的旧固件资产"
+        gh api "repos/${REPO}/releases/${RELEASE_ID}/assets?per_page=100" --jq '.[] | [.id, .name] | @tsv' |
+        while IFS=$'\t' read -r asset_id asset_name; do
+          if [[ "$asset_name" =~ run([0-9]+) ]]; then
+            asset_run="${BASH_REMATCH[1]}"
+            if (( asset_run < RUN_NUMBER )); then
+              echo "删除旧版本: ${asset_name} (run${asset_run})"
+              gh api -X DELETE "repos/${REPO}/releases/assets/${asset_id}" || echo "::warning::删除 ${asset_name} 失败"
+            fi
+          fi
+        done
+        echo "旧版本资产清理完成"
   smoke-test:
     name: QEMU Smoke Test
     needs: build
