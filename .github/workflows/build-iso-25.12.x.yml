@@ -234,7 +234,7 @@ jobs:
         firmware_file=$(ls *squashfs-combined-efi.img.gz)
         cd img-installer
         bash autobuild/autobuild.sh "../$firmware_file"
-    - name: 移除新手视频教学段落
+    - name: 调整 Release 说明（去教学段、加系统行）
       run: |
         python3 - <<'PY'
         import os, re
@@ -242,8 +242,11 @@ jobs:
         if os.path.exists(p):
             s = open(p, encoding='utf-8').read()
             s = re.split(r'\n\s*#{1,6}\s*新手视频教学', s)[0].rstrip() + '\n'
+            line = '- 📦 **系统**: ImmortalWrt 25.12-SNAPSHOT（官方 immortalwrt 构建）'
+            if '**系统**' not in s and '- 用户名root 密码 无' in s:
+                s = s.replace('- 用户名root 密码 无', '- 用户名root 密码 无\n' + line, 1)
             open(p, 'w', encoding='utf-8').write(s)
-            print('已移除新手视频教学段落')
+            print('已移除新手视频教学段落并补充系统行')
         else:
             print('info.md 不存在，跳过')
         PY
