@@ -207,6 +207,7 @@ jobs:
         - 🏠 **后台地址**: ${{ github.event.inputs.custom_router_ip }}
         - 👤 **用户名**: root
         - 🔑 **密码**: 无
+        - 📦 **系统**: ImmortalWrt ${{ github.event.inputs.luci_version }}（官方 immortalwrt 构建）
         EOF
         if [ "${{ github.event.inputs.include_docker }}" == "yes" ]; then
           extra_content="#### 默认带docker"

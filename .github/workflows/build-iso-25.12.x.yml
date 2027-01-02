@@ -234,6 +234,19 @@ jobs:
         firmware_file=$(ls *squashfs-combined-efi.img.gz)
         cd img-installer
         bash autobuild/autobuild.sh "../$firmware_file"
+    - name: 移除新手视频教学段落
+      run: |
+        python3 - <<'PY'
+        import os, re
+        p = os.path.join(os.environ['GITHUB_WORKSPACE'], 'img-installer/autobuild/info.md')
+        if os.path.exists(p):
+            s = open(p, encoding='utf-8').read()
+            s = re.split(r'\n\s*#{1,6}\s*新手视频教学', s)[0].rstrip() + '\n'
+            open(p, 'w', encoding='utf-8').write(s)
+            print('已移除新手视频教学段落')
+        else:
+            print('info.md 不存在，跳过')
+        PY
     - name: 🚀 上传 ISO 到 Release
       uses: softprops/action-gh-release@v3
       with:
